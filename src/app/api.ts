@@ -1,5 +1,6 @@
 import type { CouponBatch, CouponRow, NewcomerGiftBatch, NewcomerGiftRow, NewShop, Shop, ShopStatus } from '../shared/types';
 import type { ProductSelectionMode } from '../rpa/priceRange';
+import type { PriceAppealInput, PriceAppealTask } from '../shared/priceAppeal';
 
 export type VideoFrameExtractionJob = {
   id: string;
@@ -27,7 +28,7 @@ export type SearchAfterViewTask = {
 
 export type ExecutionRecord = {
   id: string;
-  kind: 'fan' | 'product' | 'national' | 'legacy' | 'newcomerGift' | 'searchAfterView' | 'videoFrameExtraction';
+  kind: 'fan' | 'product' | 'national' | 'legacy' | 'newcomerGift' | 'searchAfterView' | 'videoFrameExtraction' | 'priceAppeal';
   title: string;
   status: string;
   totalCount: number;
@@ -199,6 +200,26 @@ export async function pauseSearchAfterViewTask(taskId: string) {
 export async function getExecutionRecords() {
   const response = await fetch('/api/execution-records');
   return readJson<ExecutionRecord[]>(response);
+}
+
+export async function startPriceAppeals(input: PriceAppealInput) {
+  return readJson<PriceAppealTask>(await fetch('/api/price-appeals', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  }));
+}
+
+export async function getPriceAppealTask(id: string) {
+  return readJson<PriceAppealTask>(await fetch(`/api/price-appeals/${encodeURIComponent(id)}`));
+}
+
+export async function getLatestPriceAppealTask(shopId: string) {
+  return readJson<{ task: PriceAppealTask | null }>(
+    await fetch(`/api/price-appeals?shopId=${encodeURIComponent(shopId)}`)
+  );
+}
+
+export async function stopPriceAppealTask(id: string) {
+  return readJson<PriceAppealTask>(await fetch(`/api/price-appeals/${encodeURIComponent(id)}/stop`, { method: 'POST' }));
 }
 
 async function readJson<T>(response: Response) {

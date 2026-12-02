@@ -6,6 +6,27 @@
   text-rendering: optimizeLegibility;
 }
 
+.priceAppealSettings { display: grid; gap: 18px; }
+.priceAppealPage .workspaceCard { padding: 22px; margin-bottom: 16px; }
+.priceAppealPage .workspaceSummary { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+@media (max-width: 720px) {
+  .priceAppealPage .workspaceSummary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+.priceAppealSettings label { display: grid; gap: 8px; font-size: 14px; color: #52657d; }
+.priceAppealSettings input, .priceAppealSettings select {
+  width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid #d5dfeb;
+  border-radius: 8px; background: #fff; color: #1f2d3d;
+}
+.priceAppealSettings small, .priceAppealResults small { display: block; color: #697e94; line-height: 1.6; }
+.priceAppealActions { display: flex; gap: 10px; flex-wrap: wrap; }
+.priceAppealProgress h2, .priceAppealResults h2 { margin-top: 0; font-size: 17px; }
+.priceAppealProgress p, .priceAppealResults p { color: #52657d; line-height: 1.6; }
+.priceAppealTable { overflow-x: auto; }
+.priceAppealTable table { width: 100%; border-collapse: collapse; text-align: left; font-size: 14px; }
+.priceAppealTable th, .priceAppealTable td { padding: 12px; border-bottom: 1px solid #e3ebf4; vertical-align: top; }
+.priceAppealTable th { color: #52657d; font-weight: 500; white-space: nowrap; }
+.priceAppealTable td:first-child { min-width: 180px; }
+
 html,
 body,
 #root {
