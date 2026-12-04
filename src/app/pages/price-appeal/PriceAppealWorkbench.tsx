@@ -65,7 +65,7 @@ export function PriceAppealWorkbench({ currentShop, shops }: { currentShop?: Sho
   return <div className="workspacePage priceAppealPage">
     <div className="workspaceBreadcrumb">营销 / 申诉议价</div>
     <header className="workspaceHeader">
-      <div><h1>申诉议价</h1><p>从“商品高价 → 去改价”打开集中待办，逐条全选 SKU 并申诉；确认本条受理后再处理下一条。</p></div>
+      <div><h1>申诉议价</h1><p>逐页处理活动里的待议价商品，全选待申诉 SKU 后提交，并等待平台确认受理。</p></div>
       <span className="workspaceHint">{task ? statuses[task.status] : '未开始'}</span>
     </header>
     {error ? <div className="errorBanner" role="alert">{error}</div> : null}
@@ -91,7 +91,7 @@ export function PriceAppealWorkbench({ currentShop, shops }: { currentShop?: Sho
     <section className="workspaceCard priceAppealProgress" aria-live="polite">
       <h2>当前执行</h2>
       {task?.currentProductId ? <p>商品 ID：{task.currentProductId}</p> : null}
-      <p>{task?.message ?? '无需填写款号；仅处理“高价商品待改价”集中弹窗，当前页完成后再翻页。'}</p>
+      <p>{task?.message ?? '无需填写款号；开始后按活动里的待议价商品依次处理。'}</p>
     </section>
     <section className="workspaceCard priceAppealResults">
       <h2>本次执行记录</h2>
