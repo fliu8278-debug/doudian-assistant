@@ -7,7 +7,26 @@ describe('商家权益已验证匹配规则', () => {
     expect(extractStyleNumbers('货号\n896209\n尺码\n35 36 37')).toEqual(['896209']);
     expect(extractStyleNumbers('尺码 35 36\n吊牌价 699元')).toEqual([]);
   });
-  it('颜色文字近义且尺码完全一致才匹配，不能只凭代码混选颜色', () => {
+  it('斯凯奇按完整色号、男女款和精确鞋码匹配，允许两边的中文名不同', () => {
+    const choices = ['碳黑色/BBK(女款)/37', '碳黑色/BBK(女款)/39', '碳黑色/BBK(男款)/37',
+      '米白色/GYMT(女款)/35.5', '乳白色/OFWT（女款）/35.5', '棕色/BRNT(男款)/43'];
+    expect(matchMerchantSpec('37/黑糖泡芙/BBK/女款', choices)).toBe(choices[0]);
+    expect(matchMerchantSpec('35.5/奶霜泡芙/OFWT/女款', choices)).toBe(choices[4]);
+    expect(matchMerchantSpec('43/焦糖泡芙/BRNT/男款', choices)).toBe(choices[5]);
+    expect(matchMerchantSpec('36.5/奶霜泡芙/OFWT/女款', choices)).toBeNull();
+    expect(matchMerchantSpec('43/黑糖泡芙/BBK/男款', ['碳黑色/BBK(女款)/43'])).toBeNull();
+    expect(matchMerchantSpec('37/黑糖泡芙/BBK/女款', [...choices, '黑色/BBK(女款)/37'])).toBeNull();
+  });
+  it('斯凯奇有色号时不能按中文同名或部分字母误选，未标色号时保留文字匹配', () => {
+    const source = '35.5/奶霜泡芙/OFWT/女款';
+    const wrong = ['奶霜泡芙/GYMT(女款)/35.5', '奶霜泡芙/OFWTX(女款)/35.5'];
+    for (const choice of wrong) expect(matchMerchantSpec(source, [choice])).toBeNull();
+    const right = '乳白色/OFWT(女款)/35.5';
+    expect(matchMerchantSpec(source, [...wrong, '奶霜泡芙(女款)/35.5', right])).toBe(right);
+    expect(matchMerchantSpec('37/碳黑色/女款', ['碳黑色(女款)/37'])).toBe('碳黑色(女款)/37');
+    expect(matchMerchantSpec('37/黑糖泡芙/BBK/女款', ['碳黑色/BBK/37'], [], '斯凯奇女款云岚鞋')).toBe('碳黑色/BBK/37');
+  });
+  it('保留颜色别名与精确尺码校验，缺少男女款信息时不靠色号猜测', () => {
     expect(matchMerchantSpec('38.5/原味酸奶/WHT(女款)', ['女-白/WHT/38.5', '女-白/WHT/38'], ['原味酸奶/WHT(女款)'])).toBe('女-白/WHT/38.5');
     expect(matchMerchantSpec('36/青梅气泡冰/SAGE', ['青梅气泡冰/SAGE(薄荷绿)/36'])).toBe('青梅气泡冰/SAGE(薄荷绿)/36');
     expect(matchMerchantSpec('42.5/男款-椰乳大理石奶茶(黑色/灰色)/BKGY', ['大灰熊/BKGY/42.5'])).toBeNull();

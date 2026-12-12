@@ -60,17 +60,37 @@ function filaSpecLabel(text: string) {
     .replace(/(\d码?)\/?内(?:长|里):?[^()/]+(?=[)/]|$)/g, '$1');
 }
 
-/** Matches names, never position or color code alone. Unknown nicknames remain unmatched. */
+function skechersColorCode(color: string) {
+  return color.match(/(?:^|[/-])\s*([A-Z]{2,8})\s*(?=[(（/]|$)/i)?.[1].toUpperCase();
+}
+
+/** Require a unique match. Skechers uses the same color code for different display names. */
 export function matchMerchantSpec(source: string, options: string[], referenceColors: string[] = [], productGender = '', brand: MerchantBrand = 'skechers'): string | null {
   if (brand === 'fila') source = filaSpecLabel(source);
   const size = source.match(/^([^/]+)\//)?.[1].trim();
   if (!size) return null;
   const sourceGender = gender(source);
   const filaCode = /([A-Z]{2,8})\s*$/;
-  const sourceCode = brand === 'fila' ? source.match(filaCode)?.[1] : source.match(/(?:\/|-)([A-Z]{2,8})(?=[(（/]|$)/)?.[1];
   const aliases: Record<string, string> = { 原味酸奶: '白', 熊猫奥利奥: '黑白' };
   const sourceColor = source.slice(source.indexOf('/') + 1);
+  const sourceCode = brand === 'fila' ? source.match(filaCode)?.[1] : skechersColorCode(sourceColor);
   const sourceWords = colorWords(sourceColor);
+  if (brand === 'skechers' && sourceCode) {
+    const coded = options.filter(option => skechersColorCode(option.slice(0, option.lastIndexOf('/'))));
+    if (coded.length) {
+      const matches = coded.filter(option => {
+        const split = option.lastIndexOf('/');
+        const color = option.slice(0, split);
+        if (option.slice(split + 1).trim() !== size || skechersColorCode(color) !== sourceCode) return false;
+        if (sourceGender && (gender(color) || gender(productGender)) !== sourceGender) return false;
+        const basic = /^([黑白灰红橙黄绿青蓝紫粉棕])色?$/;
+        const from = sourceWords.match(basic)?.[1];
+        const to = colorWords(color).match(basic)?.[1];
+        return !from || !to || from === to;
+      });
+      return matches.length === 1 ? matches[0] : null;
+    }
+  }
   const shoe = brand === 'fila' && size.match(/^(\d+(?:\.\d+)?)(?:码|\(\1码\))?$/);
   const filaSize = shoe || (brand === 'fila' && size.match(/^(\d+)cm$/i));
   const alias = Object.entries(aliases).find(([name]) => sourceWords.includes(name))?.[1];

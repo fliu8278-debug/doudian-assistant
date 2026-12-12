@@ -34,19 +34,26 @@ it('关闭营销遮挡而保留任务弹窗；部分规格缺失时只提交精�
 });
 
 it.each([
-  ['36码', '36(36码/内长22.5cm)'],
-  ['36码 内长22.5cm', '36'],
-  ['36码', '36码（内里加绒）']
-])('斐乐虚拟下拉按配色和鞋码从 %s 选中 %s 并回读', async (from, to) => {
+  ...[
+    ['36码', '36(36码/内长22.5cm)'],
+    ['36码 内长22.5cm', '36'],
+    ['36码', '36码（内里加绒）']
+  ].map(([from, to]) => ({
+    brand: 'fila' as const, spec: from + '/岩灰/大地黄-FW', target: '岩灰/大地黄-FW/' + to,
+    others: ['斐乐白-WT/36(36码/内长22.5cm)', '岩灰/大地黄-FW/40(40码/内长25cm)']
+  })),
+  {
+    brand: 'skechers' as const, spec: '37/黑糖泡芙/BBK/女款', target: '碳黑色/BBK(女款)/37',
+    others: ['黑糖泡芙/GRY(女款)/37', '碳黑色/BBK(男款)/37', '碳黑色/BBK(女款)/37.5']
+  }
+])('虚拟下拉从 $spec 选中 $target 并回读', async ({ brand, spec, target, others }) => {
   const page = await browser.newPage();
   try {
-    const target = `岩灰/大地黄-FW/${to}`;
-    const spec = `${from}/岩灰/大地黄-FW`;
     await page.setContent(`<article aria-label="SKU 100">${spec} 未申诉</article>
       <div><input role="combobox" aria-label="SKU 100 同款规格"><span></span></div>
       <div id="mirror"></div><button id="send">提交申诉</button><button>取 消</button>
       <script>
-        const choices=['斐乐白-WT/36(36码/内长22.5cm)','岩灰/大地黄-FW/40(40码/内长25cm)','${target}'];
+        const choices=${JSON.stringify([...others, target])};
         const combo=document.querySelector('input');
         let index;
         function show(n) {
@@ -62,7 +69,7 @@ it.each([
         document.querySelector('#send').onclick=()=>document.querySelector('article').textContent='申诉中';
       </script>`);
     const results = await submitMerchantSkuBatch(page, [{ id: '100', spec }],
-      { productId: 'shoe', title: '斐乐童鞋', style: 'test' }, { brand: 'fila', timeout: 500 });
+      { productId: 'shoe', title: '测试鞋', style: 'test' }, { brand, timeout: 500 });
     expect(await page.locator('span').textContent()).toBe(target);
     expect(results[0].status).toBe('success');
   } finally { await page.close(); }
