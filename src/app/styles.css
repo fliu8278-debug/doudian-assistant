@@ -3506,5 +3506,9 @@ td:last-child {
 .merchantBrandChoices:disabled label { cursor: default; opacity: .7; }
 .merchantRightsRules { padding: 16px; background: #f6f8fb; border-radius: 8px; color: #52657d; line-height: 1.7; }
 .merchantRightsRules p { margin: 7px 0 0; font-size: 13px; }
+.merchantStartPage { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
+.merchantStartPage input { width: 112px; font-variant-numeric: tabular-nums; }
+.merchantStartPage input[aria-invalid="true"] { border-color: #ba3328; }
+.merchantStartPage input[aria-invalid="true"] + small { color: #a32d25; }
 .merchantRightsPage .priceAppealActions { flex-wrap: wrap; align-items: center; }
 .merchantRightsPage .workspaceSummary strong { font-variant-numeric: tabular-nums; }

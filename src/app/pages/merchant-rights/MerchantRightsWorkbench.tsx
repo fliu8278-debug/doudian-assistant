@@ -11,6 +11,8 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [restoring, setRestoring] = useState(true);
+  const [startPage, setStartPage] = useState('');
+  const invalidPage = startPage !== '' && (!/^\d+$/.test(startPage) || !Number.isSafeInteger(Number(startPage)) || Number(startPage) < 1);
   const selectedShopId = currentShop?.id ?? '';
   const running = task?.status === 'running' || task?.status === 'stopping';
 
@@ -44,7 +46,8 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
     setError(''); setNotice(''); setBusy(true);
     try {
       if (type === 'start') {
-        const started = await startMerchantRights({ shopId: selectedShopId, brand });
+        const started = await startMerchantRights({ shopId: selectedShopId, brand, startPage: startPage ? Number(startPage) : undefined });
+        setStartPage('');
         setTask(started);
         setBrand(started.brand);
         setResultPage(1);
@@ -72,7 +75,7 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
     <fieldset className="merchantBrandChoices" disabled={running || busy || restoring}>
       <legend>选择品牌</legend>
       {(['skechers', 'fila'] as const).map(value => <label key={value} className={brand === value ? 'merchantBrandChoice isSelected' : 'merchantBrandChoice'}>
-        <input type="radio" name="merchant-brand" value={value} checked={brand === value} onChange={() => { setBrand(value); setResultPage(1); setError(''); }} />
+        <input type="radio" name="merchant-brand" value={value} checked={brand === value} onChange={() => { setBrand(value); setStartPage(''); setResultPage(1); setError(''); }} />
         <span><strong>{MERCHANT_BRANDS[value]}</strong><small>{value === 'skechers' ? '使用淘宝原款号查询' : '11 位款号去掉末位，用前 10 位查询'}</small></span>
       </label>)}
     </fieldset>
@@ -80,16 +83,24 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
     {notice ? <p role="status">{notice}</p> : null}
       <section className="workspaceCard priceAppealSettings" aria-label="商家权益设置">
         <div className="merchantRightsRules"><strong>{selectedBrand} · 执行规则</strong>
-          <p>按保存的位置，从上到下逐个检查商品，包括鞋、服装和包；当前页全部处理完再翻页。</p>
+          <p>从上到下逐个检查商品，包括鞋、服装和包。当前页全部处理完再翻页。</p>
           <p>任意SKU已有申诉记录，视为整款已做过，记录原因后继续下一款。</p>
           <p>每日申诉满 400 个规格自动暂停。进度按店铺和品牌保存，次日点击开始后从上次停下的位置继续。</p>
           <p>保留全部 SKU，逐页检查可勾选且未申诉的无同款规格。</p>
           <p>多个款号整款跳过。本店搜不到商品，或没有对应颜色、准确尺码时，记录原因并继续。</p>
           <p>自动关闭营销遮挡，每款结束关闭淘宝及抖店查款页；提交后等待平台显示“申诉中”或“申诉成功”。</p>
         </div>
+        <div className="merchantStartPage">
+          <label htmlFor="merchant-start-page">起始页</label>
+          <input id="merchant-start-page" inputMode="numeric" placeholder="自动续做" value={startPage}
+            onChange={event => setStartPage(event.target.value.trim())} disabled={running || busy || restoring}
+            aria-invalid={invalidPage} aria-describedby="merchant-start-hint" />
+          <small id="merchant-start-hint" aria-live="polite">{invalidPage ? '请输入大于 0 的整数' :
+            startPage ? `本次从第 ${Number(startPage)} 页第一款开始` : '留空按上次进度继续，填写页码从该页第一款开始'}</small>
+        </div>
         <div className="priceAppealActions">
           <button className="secondaryButton" disabled={!selectedShopId || running || busy || restoring} onClick={() => void action('login')} type="button">打开淘宝登录</button>
-          <button className="primaryButton" disabled={!selectedShopId || running || busy || restoring} onClick={() => void action('start')} type="button">{restoring ? '读取进度…' : running ? '正在处理…' : `开始${selectedBrand}任务`}</button>
+          <button className="primaryButton" disabled={!selectedShopId || running || busy || restoring || invalidPage} onClick={() => void action('start')} type="button">{restoring ? '读取进度…' : running ? '正在处理…' : `开始${selectedBrand}任务`}</button>
           <button className="secondaryButton" disabled={!running || busy || task?.status === 'stopping'} onClick={() => void action('stop')} type="button">{task?.status === 'stopping' ? '正在确认并停止…' : '停止任务'}</button>
         </div>
       </section>

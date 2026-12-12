@@ -46,7 +46,9 @@ export class MerchantRightsQueue {
       this.persist(task);
     };
     try {
-      const row = this.db?.prepare('select value from settings where key=?').get(key) as { value: string } | undefined;
+      const row = input.startPage === undefined
+        ? this.db?.prepare('select value from settings where key=?').get(key) as { value: string } | undefined
+        : undefined;
       if (row) {
         let saved: { period: string; progress: MerchantRightsProgress; paused?: boolean };
         try {

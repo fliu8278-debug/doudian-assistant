@@ -1,7 +1,7 @@
 export const MERCHANT_RIGHTS_URL = 'https://fxg.jinritemai.com/ffa/growth-merchant/rights?source=fxg-menu';
 export const MERCHANT_BRANDS = { skechers: '斯凯奇', fila: '斐乐' } as const;
 export type MerchantBrand = keyof typeof MERCHANT_BRANDS;
-export type MerchantRightsInput = { shopId: string; brand: MerchantBrand };
+export type MerchantRightsInput = { shopId: string; brand: MerchantBrand; startPage?: number };
 export type MerchantRightsProgress = { page: number; index: number; productId: string; productTitle?: string; handledSkuIds?: string[] };
 export class MerchantRightsPause extends Error {}
 export type MerchantRightsResult = {
@@ -24,7 +24,11 @@ export type MerchantRightsOptions = {
 export function validateMerchantRightsInput(input: MerchantRightsInput): MerchantRightsInput {
   if (!input.shopId?.trim()) throw new Error('请选择店铺');
   if (input.brand !== 'skechers' && input.brand !== 'fila') throw new Error('请选择有效品牌');
-  return { shopId: input.shopId.trim(), brand: input.brand };
+  const { startPage } = input;
+  if (startPage !== undefined && (!Number.isSafeInteger(startPage) || startPage < 1)) {
+    throw new Error('起始页必须是大于 0 的整数');
+  }
+  return { shopId: input.shopId.trim(), brand: input.brand, startPage };
 }
 
 export function extractStyleNumbers(text: string, brand: MerchantBrand = 'skechers'): string[] {

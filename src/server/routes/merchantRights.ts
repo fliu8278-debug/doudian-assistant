@@ -14,7 +14,9 @@ export function createMerchantRightsRouter(queue = defaultQueue) {
   const router = Router();
   router.post('/merchant-rights', (request, response) => {
     try {
-      const input = validateMerchantRightsInput({ shopId: String(request.body?.shopId ?? ''), brand: request.body?.brand as MerchantBrand });
+      const input = validateMerchantRightsInput({
+        shopId: String(request.body?.shopId ?? ''), brand: request.body?.brand as MerchantBrand, startPage: request.body?.startPage
+      });
       if (queue === defaultQueue) getShopAuthStorage(db, input.shopId);
       response.status(202).json(queue.start(input));
     } catch (caught) { response.status(400).json({ error: caught instanceof Error ? caught.message : '启动商家权益失败' }); }

@@ -234,7 +234,7 @@ async function currentProductPage(page: Page) {
   return await active.count() ? Number(await active.getAttribute('title')) : 1;
 }
 
-async function restoreProductPage(page: Page, requested: number) {
+async function restoreProductPage(page: Page, requested: number, manual = false) {
   const pager = page.locator('ul.aurora-pagination:visible');
   if (!await pager.count()) {
     if (requested !== 1) throw new Error('未找到商品分页控件，已停止，避免从第一页重复处理');
@@ -242,21 +242,25 @@ async function restoreProductPage(page: Page, requested: number) {
   }
   const numbers = await pager.locator('li[title]').evaluateAll(es => es.map(e => Number(e.getAttribute('title'))).filter(n => Number.isSafeInteger(n) && n > 0));
   if (!numbers.length) throw new Error('无法读取商品页码，已停止，避免从第一页重复处理');
-  const target = Math.min(requested, Math.max(...numbers));
+  const last = Math.max(...numbers);
+  if (manual && requested > last) throw new Error(`起始页超出范围，商品列表共 ${last} 页，请重新填写`);
+  const target = Math.min(requested, last);
   let current = await currentProductPage(page);
   while (current !== target) {
+    const before = manual ? await page.getByRole('region', { name: '商品列表', exact: true }).innerText() : null;
     const direct = pager.locator(`li[title="${target}"]`);
     const jump = pager.locator('li.aurora-pagination-jump-next');
     if (await direct.count()) await direct.click();
     else if (target >= current + 5 && await jump.count()) await jump.click();
     else await pager.locator(`li[title="${target > current ? '下一页' : '上一页'}"]`).click();
-    await page.waitForFunction(previous => {
+    await page.waitForFunction(({ previous, before }) => {
       const pager = Array.from(document.querySelectorAll('ul.aurora-pagination')).find(e => (e as HTMLElement).offsetWidth > 0);
       const active = pager?.querySelector('li.aurora-pagination-item-active');
       const list = document.querySelector('[aria-label="商品列表"]') as HTMLElement | null;
-      return active?.getAttribute('title') !== String(previous) && list && list.getAttribute('aria-busy') !== 'true' &&
+      return active && active.getAttribute('title') !== String(previous) && list && list.getAttribute('aria-busy') !== 'true' &&
+        (before === null || list.innerText !== before) &&
         (list.querySelector('article') || /暂无|没有/.test(list.innerText));
-    }, current, { timeout: 20_000 });
+    }, { previous: current, before }, { timeout: 20_000 });
     const next = await currentProductPage(page);
     if (next === current || (target > current ? next > target && !await direct.count() : next < target && !await direct.count())) {
       throw new Error('商品页码未能恢复，已停止避免重复处理');
@@ -412,8 +416,11 @@ export async function runMerchantRightsPage(page: Page, input: MerchantRightsInp
       return list && list.getAttribute('aria-busy') !== 'true' && (list.querySelector('article') || /暂无|没有/.test(list.innerText));
     }, undefined, { timeout: 20_000 });
     let productPage = await currentProductPage(page);
-    let resume = options.progress;
-    if (resume) {
+    let resume = input.startPage === undefined ? options.progress : undefined;
+    if (input.startPage !== undefined) {
+      step(`前往第 ${input.startPage} 页，从第一款开始`);
+      productPage = await restoreProductPage(page, input.startPage, true);
+    } else if (resume) {
       step(`恢复进度：第${resume.page}页，第${resume.index + 1}个商品`);
       productPage = await restoreProductPage(page, resume.page);
     }

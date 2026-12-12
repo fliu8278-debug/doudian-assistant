@@ -24,10 +24,14 @@ it('两个品牌均可启动和停止，拒绝其他品牌，查询任务按店�
   });
   let taskId = '';
   try {
-    const fila = await post({ shopId: 'test', brand: 'fila' });
+    for (const startPage of [0, -1, 1.5, '40', null, Number.MAX_SAFE_INTEGER + 1]) {
+      expect((await post({ shopId: 'test', brand: 'fila', startPage })).status).toBe(400);
+    }
+    const fila = await post({ shopId: 'test', brand: 'fila', startPage: 40 });
     expect(fila.status).toBe(202);
     const filaTask = await fila.json();
     expect(filaTask.brand).toBe('fila');
+    expect(filaTask.startPage).toBe(40);
     await expect((await fetch(`${url}/${filaTask.id}/stop`, { method: 'POST' })).json()).resolves.toMatchObject({ status: 'paused' });
     expect((await post({ shopId: 'test', brand: 'unknown' })).status).toBe(400);
     expect((await post({ shopId: '', brand: 'skechers' })).status).toBe(400);

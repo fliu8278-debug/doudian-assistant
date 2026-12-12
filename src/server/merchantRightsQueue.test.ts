@@ -7,6 +7,26 @@ import { listExecutionRecords } from '../db/executionRecords';
 import { MerchantRightsQueue } from './merchantRightsQueue';
 import { MerchantRightsPause } from '../shared/merchantRights';
 
+it('指定起始页优先，跳页失败保留原进度，开始处理后按新位置续做', async () => {
+  const db = openDatabase(':memory:');
+  const input = { shopId: 'shop', brand: 'skechers' } as const;
+  const saved = { page: 9, index: 2, productId: 'old', handledSkuIds: ['123'] };
+  const next = { page: 40, index: 1, productId: 'next' };
+  const seen: unknown[] = [];
+  try {
+    const queue = new MerchantRightsQueue(async (request, options) => {
+      seen.push([request.startPage, options.progress]);
+      if (request.startPage === 50) throw new Error('起始页超出范围');
+      if (request.startPage === 40) options.onCheckpoint?.(next);
+      else if (!options.progress) options.onCheckpoint?.(saved);
+    }, db);
+    for (const startPage of [undefined, 50, undefined, 40, undefined]) {
+      await queue.waitFor(queue.start({ ...input, startPage }).id);
+    }
+    expect(seen).toEqual([[undefined, undefined], [50, undefined], [undefined, saved], [40, undefined], [undefined, next]]);
+  } finally { db.close(); }
+});
+
 it('额度满后显示已暂停，重启后跨月也从第 41 页继续', async () => {
   const db = openDatabase(':memory:');
   try {

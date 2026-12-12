@@ -237,6 +237,33 @@ it('一款里任意SKU已申诉就整款跳过，未申诉的也不补做，直�
   } finally { await context.close(); }
 });
 
+it('手动指定第 40 页时等商品列表刷新，从第一款开始，超出范围不处理任何款', async () => {
+  const context = await browser.newContext();
+  const page = await context.newPage();
+  const checkpoints: MerchantRightsProgress[] = [];
+  const input = { shopId: 'fixture-shop', brand: 'fila' } as const;
+  try {
+    await page.setContent(`<div role="region" aria-label="商品列表"><article>旧商品<button>查看SKU</button></article></div>
+      <ul class="aurora-pagination"><li title="1" class="aurora-pagination-item-active">1</li>
+      <li title="40" onclick="go(this)">40</li><li title="下一页"><button disabled>right</button></li></ul><div id="sku"></div>
+      <script>
+      function go(item) {
+        document.querySelector('li').className='';item.className='aurora-pagination-item-active';
+        setTimeout(()=>document.querySelector('[aria-label="商品列表"]').innerHTML=['第一款','第二款'].map(name=>'<article><p>'+name+'</p><button onclick="openSku()">查看SKU</button></article>').join(''),200);
+      }
+      function openSku(){document.getElementById('sku').innerHTML='<button onclick="this.parentNode.replaceChildren()">返回商品详情</button><div role="region" aria-label="SKU列表"><article aria-label="SKU 1">XL/黑色 无同款 申诉中</article></div>'}
+      </script>`);
+    const results: string[] = [];
+    const options = { progress: { page: 1, index: 0, productId: 'old' },
+      onCheckpoint: (p: MerchantRightsProgress) => checkpoints.push(p), onResult: (r: MerchantRightsResult) => results.push(r.title) };
+    await expect(runMerchantRightsPage(page, { ...input, startPage: 41 }, options)).rejects.toThrow('共 40 页');
+    expect(checkpoints).toEqual([]);
+    await runMerchantRightsPage(page, { ...input, startPage: 40 }, options);
+    expect(checkpoints[0]).toMatchObject({ page: 40, index: 0, productTitle: '第一款' });
+    expect(results).toEqual(['第一款', '第二款']);
+  } finally { await context.close(); }
+});
+
 it.each([4, 9, 41])('恢复第%s页下一款位置，按商品标识定位，不重做第一页或同页前面的商品', async targetPage => {
   const context = await browser.newContext();
   const page = await context.newPage();
