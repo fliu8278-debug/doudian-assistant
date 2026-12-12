@@ -17,4 +17,7 @@ it('商家权益提供两个品牌并说明斐乐款号规则', () => {
   expect(markup).toContain('11 位款号去掉末位');
   expect(markup).toContain('多个款号整款跳过');
   expect(markup).toContain('打开淘宝登录');
+  expect(markup).toContain('复用淘宝搜图页');
+  expect(markup).toContain('保留淘宝首页');
+  expect(markup).toContain('登录后自动继续当前商品');
 });

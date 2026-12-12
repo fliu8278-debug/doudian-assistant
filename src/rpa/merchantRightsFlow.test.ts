@@ -1,4 +1,4 @@
-import { chromium, type APIResponse, type Browser } from 'playwright';
+import { chromium, type APIResponse, type Browser, type Page } from 'playwright';
 import { afterAll, beforeAll, expect, it, vi } from 'vitest';
 import { runMerchantRightsPage } from './merchantRights';
 import { runMerchantRights } from './merchantRights';
@@ -10,6 +10,17 @@ beforeAll(async () => { browser = await chromium.launch({ headless: true }); });
 afterAll(async () => { await browser?.close(); });
 
 it.each([
+  { name: '首页有请登录链接仍可搜图，两款复用一个首页', login: 'link' },
+  { name: '首页登录框只提示一次，登录后继续', login: 'home' },
+  { name: '结果页登录后继续原搜索', login: 'search' },
+  { name: '详情页延迟跳登录，扫码后回首页再恢复原商品', login: 'detail' },
+  { name: '详情登录后返回原链接，重新打开参数', login: 'params' },
+  { name: '详情登录后返回错误商品，暂停且不申诉', login: 'wrong' },
+  { name: '点击搜索时弹出登录框，验证后继续查原图', login: 'click' },
+  { name: '点击搜同款时跳登录，验证后重开上传面板', login: 'upload' },
+  { name: '搜索登录回到首页，重新搜原商品一次', login: 'searchHome' },
+  { name: '等待登录时停止，不推进商品进度', login: 'stop' },
+  { name: '关闭登录页时保留当前商品', login: 'close' },
   { name: '满额不查款', used: 400, blockedSearch: false, hiddenParams: false, existingFirstPage: false },
   { name: '同页两个规格只剩一个名额，不全选也不超额', used: 399, partial: true, blockedSearch: false, hiddenParams: false, existingFirstPage: false },
   { name: '最后一份额度用完，次日继续同款未做的规格', used: 399, blockedSearch: false, hiddenParams: false, existingFirstPage: false },
@@ -19,7 +30,7 @@ it.each([
   { name: '搜索按钮阻塞后继续下一款', blockedSearch: true, hiddenParams: false, existingFirstPage: false },
   { name: '隐藏的重复参数不影响读取可见款号', blockedSearch: false, hiddenParams: true, existingFirstPage: false },
   { name: '不筛选，跳过第一页已有同款后处理第二页待申诉SKU', blockedSearch: false, hiddenParams: false, existingFirstPage: true }
-])('完整本地流程：$name，连续SKU页、多款号跳过且关闭自建查款页', async ({ blockedSearch, hiddenParams, existingFirstPage, fila = false, used = 26, partial = false }) => {
+])('完整本地流程：$name，连续SKU页、多款号跳过且关闭自建查款页', async ({ blockedSearch = false, hiddenParams = false, existingFirstPage = false, fila = false, used = 26, partial = false, login = '' }) => {
   const expectedStyle = fila ? 'F12M421101' : '896209';
   const context = await browser.newContext();
   context.setDefaultTimeout(1000);
@@ -30,6 +41,18 @@ it.each([
   const results: MerchantRightsResult[] = [];
   const managementQueries: string[] = [];
   let searchCount = 0;
+  const homes = new Set<Page>();
+  function expectHomeKept() {
+    const home = [...homes][0];
+    expect(home?.isClosed()).toBe(false);
+    expect(context.pages()).toEqual([page, home]);
+    expect(shopSession.findReusablePage([home], page.url())).toBeUndefined();
+    expect(shopSession.findReusablePage([page], shopSession.TAOBAO_HOME)).toBeUndefined();
+  }
+  let challenged = false;
+  const controller = new AbortController();
+  const prompts: string[] = [];
+  const progress: MerchantRightsProgress[] = [];
   await context.route('**/*', async route => {
     const url = new URL(route.request().url());
     let html = '';
@@ -49,13 +72,38 @@ it.each([
       function submitSku(id){window.sent.push(id);statuses[product+':'+id]='申诉中';number=1;document.querySelector('#modal').innerHTML='';render()}
       </script>`;
     } else if (url.hostname === 'www.taobao.com') {
+      homes.add(route.request().frame().page());
       // Taobao has a hidden file input. Upload must not depend on opening an OS chooser.
       html = `<button onclick="document.querySelector('#upload').hidden=false">搜同款</button><div id="upload" hidden><button disabled>上传图片</button><input id="image-search-custom-file-input" type="file" style="display:none" onchange="document.querySelector('#ready').hidden=false"><div id="ready" hidden class="image-search-success-wrapper-active"><button ${blockedSearch ? 'disabled' : ''} onclick="window.open('https://s.taobao.com/search')">搜索</button></div></div>`;
+      if (login === 'link') html += '<a>亲，请登录</a>';
+      if (login === 'upload' && !challenged) {
+        challenged = true;
+        html += `<script>document.querySelector('button').onclick=()=>location.href='https://login.taobao.com/'</script>`;
+      }
+      if (login === 'click' && !challenged) {
+        challenged = true;
+        html += `<dialog>扫码登录</dialog><script>document.querySelector('#ready button').onclick=()=>document.querySelector('dialog').showModal()</script>`;
+      }
+      if (login === 'home' && !challenged) {
+        challenged = true;
+        html += '<dialog open><iframe src="https://login.taobao.com/"></iframe></dialog>';
+      }
+    } else if (url.hostname === 'login.taobao.com') {
+      html = '<p>扫码登录</p>';
     } else if (url.hostname === 's.taobao.com') {
+      if (['search', 'searchHome'].includes(login) && !challenged) {
+        challenged = true;
+        return route.fulfill({ status: 302, headers: { location: 'https://login.taobao.com/' } });
+      }
       searchCount++;
       html = `<a id="item_id_123" href="https://detail.tmall.com/item.htm?id=${searchCount}">斯凯奇小冰熊 skechers官方旗舰店</a><a id="item_id_456" href="https://detail.tmall.com/item.htm?id=${searchCount + 10}">FILA官方旗舰店</a>`;
     } else if (url.hostname === 'detail.tmall.com') {
       html = `${hiddenParams ? '<div hidden><button>参数</button><p>货号</p><p>111111</p></div>' : ''}<button>参数</button><p>${fila ? '货号（产品型号）' : '货号'}</p><p>${({ '1': '896209', '2': '117685/118330', '11': 'F12M421101A', '12': 'F12M421101A/F12M421101B' } as Record<string, string>)[url.searchParams.get('id')!]}</p><div class="skuOptionsArea">荔枝气泡冰/OFWT(乳白色)</div>`;
+      if (login === 'params') html = `<button onclick="document.querySelector('section').hidden=false">参数</button><section hidden>${html}</section>`;
+      if (['detail', 'params', 'wrong', 'stop', 'close'].includes(login) && !challenged) {
+        challenged = true;
+        html = '<button>参数</button><script>setTimeout(()=>location.href="https://login.taobao.com/",100)</script>';
+      }
     } else if (url.hostname === 'fxg.jinritemai.com' && url.pathname === '/ffa/g/list') {
       managementQueries.push(url.href);
       html = `<button role="tab" aria-selected="true">售卖中</button><input placeholder="请输入货号"><button onclick="history.replaceState({},'',location.pathname+'?sov_category_property_artnumber='+document.querySelector('input').value);document.querySelector('#rows').hidden=false">查询</button><table id="rows" hidden><tr><td></td><td>本店小冰熊<br>ID：20001<br>货号：${expectedStyle}</td><td>399</td><td>100</td><td>84<br>好评</td></tr><tr><td></td><td>另一个链接<br>ID：20002<br>货号：${expectedStyle}</td><td>399</td><td>100</td><td>3</td></tr></table>`;
@@ -66,6 +114,10 @@ it.each([
   vi.spyOn(page.request, 'get').mockResolvedValue({ ok: () => true, body: async () => Buffer.from('image') } as APIResponse);
   try {
     await page.goto('https://fxg.jinritemai.com/ffa/growth-merchant/rights');
+    if (login === 'link') {
+      const manual = await context.newPage();
+      await manual.goto('https://www.taobao.com/?from=login');
+    }
     if (used >= 399) {
       const checkpoints: MerchantRightsProgress[] = [];
       const input = { shopId: 'fixture-shop', brand: 'skechers' } as const;
@@ -88,6 +140,7 @@ it.each([
         document.querySelector('#list ul')!.outerHTML = '<ul class="aurora-pagination"><li title="40" class="aurora-pagination-item-active">40</li><li title="下一页"><button>right</button></li></ul>';
       });
       await expect(run()).rejects.toThrow('400/400');
+      if (used === 399) expectHomeKept();
       expect(searchCount).toBe(400 - used);
       expect(results.map(r => r.status)).toEqual(used === 400 ? [] : ['success']);
       expect(checkpoints.at(-1)).toMatchObject({ page: existingFirstPage ? 41 : 1, index: 0 });
@@ -105,10 +158,41 @@ it.each([
         expect(results[1]).toMatchObject({ sku: '39/荔枝气泡冰/OFWT', status: 'skipped' });
         expect(await page.evaluate(() => (window as unknown as { sent: string[] }).sent)).toEqual(['100']);
       }
-      expect(context.pages()).toEqual([page]);
+      if (used === 400) expect(context.pages()).toEqual([page]);
+      else {
+        expectHomeKept();
+        expect(homes.size).toBe(1);
+      }
       return;
     }
-    await runMerchantRightsPage(page, { shopId: 'fixture-shop', brand: fila ? 'fila' : 'skechers' }, { onResult: r => results.push(r) });
+    const run = runMerchantRightsPage(page, { shopId: 'fixture-shop', brand: fila ? 'fila' : 'skechers' }, {
+      signal: controller.signal, onCheckpoint: p => progress.push(p), onResult: r => results.push(r),
+      onStep: message => {
+        if (!message.includes('登录')) return;
+        prompts.push(message);
+        if (login === 'stop' || login === 'link') controller.abort();
+        if (prompts.length !== 1) return;
+        const current = context.pages().at(-1)!;
+        if (login === 'close') void current.close();
+        else {
+          const target = login === 'search' ? 'https://s.taobao.com/search' :
+            login === 'params' || login === 'wrong' ? 'https://detail.tmall.com/item.htm?id=' + (login === 'params' ? '1' : '2') : 'https://www.taobao.com/';
+          setTimeout(() => void current.goto(target).catch(() => {}), 750);
+        }
+      }
+    });
+    if (['stop', 'close', 'wrong'].includes(login)) {
+      await expect(run).rejects.toThrow(login === 'stop' ? '已停止' : '已暂停');
+      expect(progress.at(-1)).toEqual(progress[0]);
+      expect(progress[0]).toMatchObject({ index: 0, productTitle: expect.stringContaining('斯凯奇小冰熊鞋') });
+      expect(results).toEqual([]);
+      expect(searchCount).toBe(1);
+      expectHomeKept();
+      return;
+    }
+    await run;
+    expect(prompts).toHaveLength(login && login !== 'link' ? 1 : 0);
+    if (login !== 'detail' && login !== 'searchHome') expect(homes.size).toBe(1);
     expect(pageErrors).toEqual([]);
     expect(await page.evaluate(() => (window as unknown as { filterCount: number }).filterCount)).toBe(0);
     if (blockedSearch) {
@@ -117,7 +201,7 @@ it.each([
         { status: 'failed', message: expect.stringContaining('淘宝搜图未打开结果页') }
       ]);
       expect(searchCount).toBe(0);
-      expect(context.pages()).toEqual([page]);
+      expectHomeKept();
       expect(browser.isConnected()).toBe(true);
       return;
     }
@@ -133,7 +217,7 @@ it.each([
     expect(await page.getByPlaceholder('请输入商品名称', { exact: true }).inputValue()).toBe('');
     expect(await page.evaluate(() => (window as unknown as { searchChanges: string[] }).searchChanges)).toEqual(['']);
     expect(managementQueries).toHaveLength(1);
-    expect(context.pages()).toEqual([page]);
+    expectHomeKept();
   } finally { await context.close(); }
 }, 25_000);
 

@@ -1,6 +1,6 @@
 import { Router } from 'express';
 import { getShopAuthStorage } from '../../db/shops';
-import { openDoudianShopPage } from '../../rpa/doudianSession';
+import { openDoudianShopPage, TAOBAO_HOME } from '../../rpa/doudianSession';
 import { runMerchantRights } from '../../rpa/merchantRights';
 import { validateMerchantRightsInput, type MerchantBrand } from '../../shared/merchantRights';
 import { MerchantRightsQueue } from '../merchantRightsQueue';
@@ -36,8 +36,7 @@ export function createMerchantRightsRouter(queue = defaultQueue) {
     try {
       const shopId = String(request.body?.shopId ?? '');
       if (['running', 'stopping'].includes(queue.latest(shopId)?.status ?? '')) throw new Error('任务执行中，请在已经打开的淘宝页登录');
-      const { page } = await openDoudianShopPage(getShopAuthStorage(db, shopId), 'https://www.taobao.com/', { headless: false, newPage: true });
-      await page.bringToFront();
+      await openDoudianShopPage(getShopAuthStorage(db, shopId), TAOBAO_HOME, { headless: false });
       response.json({ opened: true });
     } catch (caught) { response.status(400).json({ error: caught instanceof Error ? caught.message : '打开淘宝登录失败' }); }
   });

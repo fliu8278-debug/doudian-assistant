@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import type { Locator, Page } from 'playwright';
 import type { ShopAuthStorage } from '../db/shops';
-import { openDoudianShopPage } from './doudianSession';
+import { findReusablePage, openDoudianShopPage, TAOBAO_HOME } from './doudianSession';
 import { formatAutomationError } from './errorMessage';
 import { extractStyleNumbers, matchMerchantSpec, MERCHANT_BRANDS, MERCHANT_RIGHTS_URL, MerchantRightsPause, validateMerchantRightsInput,
   type MerchantRightsInput, type MerchantRightsOptions, type MerchantRightsResult } from '../shared/merchantRights';
@@ -278,45 +279,111 @@ function allowedReferenceUrl(href: string) {
   return url.href;
 }
 
-async function waitTaobaoLogin(page: Page, options: MerchantRightsOptions) {
-  const deadline = Date.now() + 180_000;
-  while (Date.now() < deadline) {
-    checkStopped(options.signal);
-    if (/login|passport/.test(new URL(page.url()).hostname) || /请登录|扫码登录/.test(await page.locator('body').innerText())) {
-      options.onStep?.('请在已打开的淘宝页面完成登录，完成后自动继续');
-      await page.waitForTimeout(500);
-      continue;
-    }
-    return;
-  }
-  throw new Error('等待淘宝登录超时，请登录后重新开始');
+async function needsTaobaoLogin(page: Page) {
+  const url = new URL(page.url());
+  if (/^(login|passport)\.(taobao|tmall)\.com$/.test(url.hostname)) return true;
+  // A header link saying “请登录” can coexist with a usable search page.
+  return page.locator('iframe[src*="//login.taobao.com/"]:visible, iframe[src*="//login.tmall.com/"]:visible, #login-form:visible, #J_LoginBox:visible')
+    .or(page.getByRole('dialog').filter({ hasText: /扫码登录|密码登录|手机淘宝扫码/ })).first().isVisible();
 }
 
-async function readReference(page: Page, imagePath: string, createPage: (url: string) => Promise<Page>, options: MerchantRightsOptions, brand: MerchantRightsInput['brand']) {
-  await waitTaobaoLogin(page, options);
-  await closeMerchantObstructions(page);
-  await page.getByText('搜同款', { exact: true }).click();
-  // Promotional overlays can arrive after initial page load.
-  await closeMerchantObstructions(page);
+// The platform may redirect well after DOMContentLoaded, including while opening 参数.
+async function waitTaobaoReady(page: Page, options: MerchantRightsOptions, ready: (afterLogin: boolean) => Promise<boolean>, failure: string, timeout = 15_000) {
+  let deadline = Date.now() + timeout;
+  let prompted = false;
+  let afterLogin = false;
+  while (true) {
+    checkStopped(options.signal);
+    if (page.isClosed()) throw new MerchantRightsPause('淘宝页面已关闭，任务已暂停，重新开始可继续当前商品。');
+    if (await needsTaobaoLogin(page)) {
+      if (!prompted) {
+        prompted = true;
+        await page.bringToFront();
+        options.onStep?.('等待淘宝登录，请在当前页面完成验证，随后自动继续当前商品。');
+      }
+      afterLogin = true;
+      deadline = Date.now() + timeout;
+    } else {
+      try {
+        if (await ready(afterLogin)) {
+          if (prompted) options.onStep?.('已恢复查款，继续处理当前商品');
+          return;
+        }
+      } catch (error) {
+        if (!page.isClosed() && !await needsTaobaoLogin(page)) throw error;
+      }
+      afterLogin = false;
+      if (Date.now() >= deadline) {
+        if (prompted) throw new MerchantRightsPause('验证后未能恢复淘宝查款页，任务已暂停，请核对后继续当前商品。');
+        throw new Error(failure);
+      }
+    }
+    await delay(250);
+  }
+}
+
+async function searchTaobao(page: Page, imagePath: string, options: MerchantRightsOptions): Promise<Page> {
+  const search = page.getByText('搜同款', { exact: true });
   const upload = page.getByText('上传图片', { exact: true });
-  if (!await upload.isVisible()) await page.getByText('搜同款', { exact: true }).click();
+  const file = page.locator('#image-search-custom-file-input');
+  const button = page.locator('.image-search-success-wrapper-active').getByText('搜索', { exact: true });
+  let results: Page | undefined;
+  const capture = (popup: Page) => { results = popup; };
+  page.once('popup', capture);
   try {
-    await page.locator('#image-search-custom-file-input').setInputFiles(imagePath);
-  } catch (cause) { throw new Error('淘宝图片上传失败，请检查搜同款面板和登录状态', { cause }); }
-  const [results] = await Promise.all([
-    page.waitForEvent('popup'),
-    page.locator('.image-search-success-wrapper-active').getByText('搜索', { exact: true }).click()
-  ]).catch(cause => { throw new Error('淘宝搜图未打开结果页，请检查页面遮挡或登录状态', { cause }); });
+    let uploaded = false;
+    let clicked = false;
+    await waitTaobaoReady(page, options, async afterLogin => {
+      if (results) return true;
+      if (afterLogin) uploaded = clicked = false;
+      if (!uploaded) {
+        if (!await search.isVisible()) return false;
+        await closeMerchantObstructions(page);
+        if (!await upload.isVisible()) await search.click({ timeout: 2000 });
+        if (await needsTaobaoLogin(page)) return false;
+        await closeMerchantObstructions(page);
+        if (!await upload.isVisible() && !await file.count()) return false;
+        try { await file.setInputFiles(imagePath, { timeout: 3000 }); }
+        catch (cause) { throw new Error('淘宝图片上传失败，请检查搜同款面板和登录状态', { cause }); }
+        uploaded = true;
+      }
+      if (!clicked && await button.isVisible()) {
+        try { await button.click({ timeout: 1500 }); }
+        catch (cause) { throw new Error('淘宝搜图未打开结果页，请检查页面遮挡或登录状态', { cause }); }
+        clicked = true;
+      }
+      return Boolean(results);
+    }, '淘宝搜图未打开结果页，请检查页面遮挡或登录状态');
+  } finally { page.off('popup', capture); }
+  if (!results) throw new MerchantRightsPause('未返回搜图结果，已暂停并保留当前商品。');
   await results.waitForLoadState('domcontentloaded');
+  return results;
+}
+
+async function readReference(page: Page, imagePath: string, options: MerchantRightsOptions, brand: MerchantRightsInput['brand']) {
+  let results = await searchTaobao(page, imagePath, options);
+  let reloaded = false;
+  let repeated = false;
+  while (true) {
+    await waitTaobaoReady(results, options, async () => {
+      if (await results.locator('[id^="item_id_"]').first().isVisible()) return true;
+      if (new URL(results.url()).hostname === 'www.taobao.com') {
+        if (repeated) throw new MerchantRightsPause('淘宝未返回原搜图结果，已暂停并保留当前商品。');
+        return true;
+      }
+      if (!reloaded && await results.getByText(/网络信号走丢/).first().isVisible()) {
+        reloaded = true;
+        await results.reload({ waitUntil: 'domcontentloaded' });
+      }
+      return false;
+    }, '淘宝搜同款未返回商品，请检查登录和网络');
+    if (new URL(results.url()).hostname !== 'www.taobao.com') break;
+    await results.close();
+    repeated = true;
+    results = await searchTaobao(page, imagePath, options);
+  }
   await closeMerchantObstructions(results);
   const cards = results.locator('[id^="item_id_"]');
-  try { await cards.first().waitFor({ timeout: 15_000 }); }
-  catch {
-    if ((await results.locator('body').innerText()).includes('网络信号走丢')) {
-      await results.reload({ waitUntil: 'domcontentloaded' });
-      await cards.first().waitFor({ timeout: 15_000 });
-    } else throw new Error('淘宝搜同款未返回商品，请检查登录和网络');
-  }
   const candidates = await cards.evaluateAll((es, brand) => es.flatMap(e => {
     const text = (e as HTMLElement).innerText;
     const href = e.getAttribute('href');
@@ -325,14 +392,35 @@ async function readReference(page: Page, imagePath: string, createPage: (url: st
   }), brand);
   const candidate = candidates[0];
   if (!candidate) throw new Error('搜图结果未找到' + MERCHANT_BRANDS[brand] + '旗舰店的商品详情');
-  const detail = await createPage(allowedReferenceUrl(candidate.href));
-  await closeMerchantObstructions(detail);
+  const target = new URL(allowedReferenceUrl(candidate.href));
+  const detail = results;
+  await detail.goto(target.href, { waitUntil: 'domcontentloaded' });
   const label = brand === 'fila' ? /^(货号(?:\s*[（(]产品型号[）)])?|款号|品名)$/ : /^(货号|款号|品名)$/;
   const parameter = detail.getByText(label).filter({ visible: true }).first();
-  if (!await parameter.isVisible()) {
-    await detail.getByText('参数', { exact: true }).filter({ visible: true }).first().click();
-  }
-  await parameter.waitFor({ timeout: 20_000 });
+  const tab = detail.getByText('参数', { exact: true }).filter({ visible: true }).first();
+  let opened = false;
+  let restored = false;
+  await waitTaobaoReady(detail, options, async afterLogin => {
+    if (afterLogin) opened = false;
+    const current = new URL(detail.url());
+    if (current.hostname === 'www.taobao.com' && !restored) {
+      restored = true;
+      opened = false;
+      await detail.goto(target.href, { waitUntil: 'domcontentloaded' });
+      return false;
+    }
+    if (!['detail.tmall.com', 'item.taobao.com'].includes(current.hostname) || current.searchParams.get('id') !== target.searchParams.get('id')) {
+      if (await parameter.isVisible()) throw new MerchantRightsPause('淘宝详情与原商品不一致，已暂停，未提交申诉。');
+      return false;
+    }
+    if (await parameter.isVisible()) return true;
+    if (!opened && await tab.isVisible()) {
+      await closeMerchantObstructions(detail);
+      await tab.click({ timeout: 1500 });
+      opened = true;
+    }
+    return false;
+  }, '淘宝商品详情未显示货号或款号', 20_000);
   const styles = extractStyleNumbers(await detail.locator('body').innerText(), brand);
   const colors = await detail.locator('[class*="skuOptionsArea"]').count()
     ? await detail.locator('[class*="skuOptionsArea"]').innerText() : '';
@@ -386,7 +474,8 @@ export async function runMerchantRightsPage(page: Page, input: MerchantRightsInp
   const trackPopup = (created: Page) => { ownedPages.add(created); created.on('popup', trackPopup); };
   const createPage = async (url: string) => {
     checkStopped(options.signal);
-    const created = await context.newPage(); trackPopup(created);
+    const created = await context.newPage();
+    if (url !== TAOBAO_HOME) trackPopup(created);
     await created.goto(url, { waitUntil: 'domcontentloaded' });
     await created.bringToFront();
     return created;
@@ -510,8 +599,20 @@ export async function runMerchantRightsPage(page: Page, input: MerchantRightsInp
           if (!await selectAll.count()) throw new Error('页面未显示SKU全选框，未提交当前商品');
           if ((await readPendingSkus(page)).length <= remaining && !handled.size && await selectAll.isEnabled()) await selectAll.check();
           step(`淘宝搜同款：${title}`);
-          const taobao = await createPage('https://www.taobao.com/');
-          const reference = await readReference(taobao, imagePath, createPage, options, input.brand);
+          const existing = findReusablePage(context.pages(), TAOBAO_HOME);
+          const taobao = existing ?? await createPage(TAOBAO_HOME);
+          taobao.on('popup', trackPopup);
+          let reference;
+          try {
+            await taobao.bringToFront();
+            // Never let a previous upload's active search button submit the wrong image.
+            if (existing && !await needsTaobaoLogin(taobao) && await taobao.locator('.image-search-success-wrapper-active').first().isVisible()) {
+              await taobao.reload({ waitUntil: 'domcontentloaded' });
+            }
+            reference = await readReference(taobao, imagePath, options, input.brand);
+          } finally {
+            taobao.off('popup', trackPopup);
+          }
           if (reference.styles.length !== 1) {
             options.onResult?.(result(product, { id: 'product', spec: '' }, 'skipped', reference.styles.length > 1 ? `多个款号（${reference.styles.join('、')}），整款跳过` : '未识别到明确款号，整款跳过'));
             continue;

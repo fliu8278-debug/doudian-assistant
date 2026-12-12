@@ -57,7 +57,7 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
         setTask(await stopMerchantRightsTask(task.id));
       } else if (type === 'login') {
         await openMerchantTaobaoLogin(selectedShopId);
-        setNotice('淘宝已在店铺浏览器打开，请完成扫码登录后开始任务。');
+        setNotice('淘宝已在店铺浏览器打开。已登录可直接开始，页面要求验证时再扫码。');
       }
     } catch (e) { setError(e instanceof Error ? e.message : '操作失败'); }
     finally { setBusy(false); }
@@ -88,7 +88,8 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
           <p>每日申诉满 400 个规格自动暂停。进度按店铺和品牌保存，次日点击开始后从上次停下的位置继续。</p>
           <p>保留全部 SKU，逐页检查可勾选且未申诉的无同款规格。</p>
           <p>多个款号整款跳过。本店搜不到商品，或没有对应颜色、准确尺码时，记录原因并继续。</p>
-          <p>自动关闭营销遮挡，每款结束关闭淘宝及抖店查款页；提交后等待平台显示“申诉中”或“申诉成功”。</p>
+          <p>任务结束或暂停后保留淘宝首页，下次复用淘宝搜图页。遇到验证时暂停查款，登录后自动继续当前商品。</p>
+          <p>每款结束关闭临时查款页，提交后等待平台显示“申诉中”或“申诉成功”。</p>
         </div>
         <div className="merchantStartPage">
           <label htmlFor="merchant-start-page">起始页</label>

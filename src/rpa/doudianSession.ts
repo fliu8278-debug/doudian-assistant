@@ -76,12 +76,14 @@ async function closeExtraBlankPages(context: BrowserContext) {
   await Promise.all(blankPages.slice(keepCount).map((page) => page.close().catch(() => undefined)));
 }
 
-function findReusablePage(pages: Page[], url: string) {
-  return (
-    pages.find((page) => isSamePage(page.url(), url)) ??
-    pages.find((page) => page.url() !== 'about:blank') ??
-    pages[0]
-  );
+export const TAOBAO_HOME = 'https://www.taobao.com/';
+
+export function findReusablePage(pages: Page[], url: string) {
+  const match = pages.find(page => isSamePage(page.url(), url));
+  // Keep the shop and Taobao home in separate tabs, even if only one remains.
+  if (match || url === TAOBAO_HOME) return match;
+  return pages.find(page => page.url() !== 'about:blank' && !isSamePage(page.url(), TAOBAO_HOME))
+    ?? pages.find(page => page.url() === 'about:blank');
 }
 
 function isSamePage(currentUrl: string, targetUrl: string) {
