@@ -53,15 +53,25 @@ function colorWords(text: string) {
     .replace(/[()（）\s/,_\-]/g, '').replace(/白色/g, '白').replace(/黑色/g, '黑');
 }
 
+// FILA may show the same shoe as 36, 36码, 36码 内长22.5cm or 36(36码/内长22.5cm).
+function filaSpecLabel(text: string) {
+  return text.normalize('NFKC').replace(/\s+/g, '')
+    .replace(/\(内(?:长|里):?[^()/]+\)/g, '')
+    .replace(/(\d码?)\/?内(?:长|里):?[^()/]+(?=[)/]|$)/g, '$1');
+}
+
 /** Matches names, never position or color code alone. Unknown nicknames remain unmatched. */
 export function matchMerchantSpec(source: string, options: string[], referenceColors: string[] = [], productGender = '', brand: MerchantBrand = 'skechers'): string | null {
+  if (brand === 'fila') source = filaSpecLabel(source);
   const size = source.match(/^([^/]+)\//)?.[1].trim();
   if (!size) return null;
   const sourceGender = gender(source);
-  const sourceCode = source.match(/(?:\/|-)([A-Z]{2,8})(?=[(（/]|$)/)?.[1];
+  const filaCode = /([A-Z]{2,8})\s*$/;
+  const sourceCode = brand === 'fila' ? source.match(filaCode)?.[1] : source.match(/(?:\/|-)([A-Z]{2,8})(?=[(（/]|$)/)?.[1];
   const aliases: Record<string, string> = { 原味酸奶: '白', 熊猫奥利奥: '黑白' };
-  const sourceWords = colorWords(source.slice(source.indexOf('/') + 1));
-  const shoe = brand === 'fila' && size.match(/^(\d+(?:\.\d+)?)码\s*内长\s*(\d+(?:\.\d+)?)cm$/i);
+  const sourceColor = source.slice(source.indexOf('/') + 1);
+  const sourceWords = colorWords(sourceColor);
+  const shoe = brand === 'fila' && size.match(/^(\d+(?:\.\d+)?)(?:码|\(\1码\))?$/);
   const filaSize = shoe || (brand === 'fila' && size.match(/^(\d+)cm$/i));
   const alias = Object.entries(aliases).find(([name]) => sourceWords.includes(name))?.[1];
   const reference = referenceColors.filter(color => sourceCode && color.includes(sourceCode) &&
@@ -71,12 +81,13 @@ export function matchMerchantSpec(source: string, options: string[], referenceCo
     if (sourceGender && targetGender && sourceGender !== targetGender) return false;
     if (filaSize) {
       const parts = shoe
-        ? option.match(/^(.+)\/(\d+(?:\.\d+)?)[(（]\2码\/内长(\d+(?:\.\d+)?)cm[)）]$/i)
+        ? filaSpecLabel(option).match(/^(.+)\/(\d+(?:\.\d+)?)(?:码|\(\2码\))?$/)
         : option.match(/^(.+)\/(\d+)(?:cm)?$/i);
-      if (!parts || parts[2] !== filaSize[1]) return false;
-      if (shoe && Number(parts[3]) !== Number(shoe[2])) return false;
-      const targetCode = parts[1].match(/-([A-Z]{2,8})$/)?.[1];
-      return Boolean(sourceWords) && colorWords(parts[1]) === sourceWords &&
+      if (!parts || parts[2] !== filaSize[1] || !sourceWords) return false;
+      // Some listings append a color description after the full name and code.
+      if (shoe && sourceCode && parts[1].startsWith(sourceColor + '(') && parts[1].endsWith(')')) return true;
+      const targetCode = parts[1].match(filaCode)?.[1];
+      return colorWords(parts[1]) === sourceWords &&
         (!sourceCode || !targetCode || sourceCode === targetCode);
     }
     if (option.match(/\/([^/]+)$/)?.[1].trim() !== size) return false;

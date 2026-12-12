@@ -33,6 +33,41 @@ it('关闭营销遮挡而保留任务弹窗；部分规格缺失时只提交精�
   } finally { await page.close(); }
 });
 
+it.each([
+  ['36码', '36(36码/内长22.5cm)'],
+  ['36码 内长22.5cm', '36'],
+  ['36码', '36码（内里加绒）']
+])('斐乐虚拟下拉按配色和鞋码从 %s 选中 %s 并回读', async (from, to) => {
+  const page = await browser.newPage();
+  try {
+    const target = `岩灰/大地黄-FW/${to}`;
+    const spec = `${from}/岩灰/大地黄-FW`;
+    await page.setContent(`<article aria-label="SKU 100">${spec} 未申诉</article>
+      <div><input role="combobox" aria-label="SKU 100 同款规格"><span></span></div>
+      <div id="mirror"></div><button id="send">提交申诉</button><button>取 消</button>
+      <script>
+        const choices=['斐乐白-WT/36(36码/内长22.5cm)','岩灰/大地黄-FW/40(40码/内长25cm)','${target}'];
+        const combo=document.querySelector('input');
+        let index;
+        function show(n) {
+          index=n%choices.length;
+          combo.setAttribute('aria-activedescendant','opt'+index);
+          document.querySelector('#mirror').innerHTML='<div role="option" id="opt'+index+'" aria-label="'+choices[index]+'"></div>';
+        }
+        combo.onclick=()=>show(0);
+        combo.onkeydown=e=>{
+          if(e.key==='ArrowDown')show(index+1);
+          if(e.key==='Enter')document.querySelector('span').textContent=choices[index];
+        };
+        document.querySelector('#send').onclick=()=>document.querySelector('article').textContent='申诉中';
+      </script>`);
+    const results = await submitMerchantSkuBatch(page, [{ id: '100', spec }],
+      { productId: 'shoe', title: '斐乐童鞋', style: 'test' }, { brand: 'fila', timeout: 500 });
+    expect(await page.locator('span').textContent()).toBe(target);
+    expect(results[0].status).toBe('success');
+  } finally { await page.close(); }
+});
+
 it('提交前平台额度变满时暂停，不点击提交', async () => {
   const page = await fixture();
   try {

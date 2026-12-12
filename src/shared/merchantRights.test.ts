@@ -33,16 +33,45 @@ describe('商家权益已验证匹配规则', () => {
     expect(extractStyleNumbers('货号：F12M421101A/F12M421101B', 'fila')).toEqual(['F12M421101A', 'F12M421101B']);
     expect(extractStyleNumbers('货号：01234567891', 'skechers')).toEqual(['01234567891']);
   });
-  it('斐乐童装按厘米数和颜色匹配，童鞋同时核对鞋码、内长与完整配色', () => {
+  it('斐乐童装按厘米数和颜色匹配，童鞋核对鞋码与完整配色', () => {
     const fila = (source: string, options: string[]) => matchMerchantSpec(source, options, [], '', 'fila');
     expect(fila('110cm/牧筠白-IV', ['牧筠白-IV/110', 'RD宝蓝-NV/110', '牧筠白-IV/120'])).toBe('牧筠白-IV/110');
     expect(fila('110cm/牧筠白-IV', ['牧筠白-IV/110', '牧筠白-IV/110cm'])).toBeNull();
     expect(matchMerchantSpec('110cm/牧筠白-IV', ['牧筠白-IV/110'])).toBeNull();
     const shoe = '雨雾灰/斐乐白-NW/42(42码/内长26.0cm)';
     expect(fila('42码 内长26.0cm/雨雾灰/斐乐白-NW', [shoe])).toBe(shoe);
-    expect(fila('42码 内长26.0cm/斐乐白-WT', [shoe, '斐乐白-WT/42(42码/内长25.5cm)',
+    expect(fila('42码 内长26.0cm/斐乐白-WT', [shoe,
       '斐乐白-WT/41(42码/内长26.0cm)', '斐乐白-WT/42(41码/内长26.0cm)', '斐乐白/黑-WT/42(42码/内长26.0cm)'])).toBeNull();
     expect(fila('42码 内长26.0cm/斐乐白-WT', ['斐乐白-WT/42(42码/内长26.0cm)'])).toBe('斐乐白-WT/42(42码/内长26.0cm)');
+  });
+  it('斐乐只标鞋码时按配色和鞋码唯一匹配，冲突和歧义仍跳过', () => {
+    const match = (size: string, options: string[]) => matchMerchantSpec(`${size}/岩灰/大地黄-FW`, options, [], '', 'fila');
+    const right = '岩灰/大地黄-FW/36(36码/内长22.5cm)';
+    const wrong = ['岩灰/大地黄-FW/36.5(36.5码/内长23cm)', '岩灰/大地黄-FW/36(37码/内长23cm)',
+      '岩灰/大地黄-WG/36(36码/内长22.5cm)', '岩灰/大地黄 WG/36(36码/内长22.5cm)', '岩灰/白-FW/36(36码/内长22.5cm)'];
+    expect(match('36码', [...wrong, right])).toBe(right);
+    expect(match('36', [right])).toBe(right);
+    expect(match('36码', wrong)).toBeNull();
+    expect(match('36码', [right, '岩灰/大地黄-FW/36(36码/内长23cm)'])).toBeNull();
+    expect(match('36码 内长23cm', [right])).toBe(right);
+    expect(match('36码', ['岩灰/大地黄-FW/36'])).toBe('岩灰/大地黄-FW/36');
+    expect(matchMerchantSpec('36码/岩灰/大地黄-FW', [right])).toBeNull();
+  });
+  it.each([
+    ['36码 内长22.5cm', '36'],
+    ['36', '36（内长22.5cm）'],
+    ['36', '36'],
+    ['36码/内长22.5cm', '36码'],
+    ['36码（内里加绒）', '36'],
+    ['36', '36（36码/内里22.5cm）'],
+    ['36码', '36码（内长 22.5 cm）'],
+    ['36(36码/内长22.5cm)', '36码 内长22cm'],
+    ['36.5码', '36.5（36.5码/内长23cm）'],
+    ['36码', '36码']
+  ])('斐乐鞋码 %s 与 %s 按完整配色和鞋码匹配', (from, to) => {
+    const target = `岩灰/大地黄-FW/${to}`;
+    const others = ['岩灰/大地黄-FW/37码', `岩灰/大地黄-WG/${to}`, `岩灰/白-FW/${to}`, `岩灰/大地黄/黑-FW/${to}`];
+    expect(matchMerchantSpec(`${from}/岩灰/大地黄-FW`, [...others, target], [], '', 'fila')).toBe(target);
   });
   it('允许斯凯奇与斐乐，拒绝无效店铺', () => {
     expect(validateMerchantRightsInput({ shopId: 's1', brand: 'skechers' })).toEqual({ shopId: 's1', brand: 'skechers' });
