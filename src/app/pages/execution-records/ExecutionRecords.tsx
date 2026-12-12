@@ -3,7 +3,7 @@ import { getExecutionRecords, type ExecutionRecord } from '../../api';
 
 const labels: Record<ExecutionRecord['kind'], string> = {
   fan: '涨粉券', product: '商品优惠券', national: '国补优惠券', legacy: '历史优惠券（类别未记录）',
-  newcomerGift: '新人礼金', searchAfterView: '看后搜', videoFrameExtraction: '视频抽帧', priceAppeal: '申诉议价'
+  newcomerGift: '新人礼金', searchAfterView: '看后搜', videoFrameExtraction: '视频抽帧', priceAppeal: '申诉议价', merchantRights: '商家权益'
 };
 const statusLabels: Record<string, string> = {
   pending: '等待中', running: '执行中', success: '已完成', complete: '已完成', failed: '失败', partial: '部分完成',

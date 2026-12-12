@@ -3496,3 +3496,15 @@ td:last-child {
     flex: 1 1 150px;
   }
 }
+.merchantBrandChoices { display: flex; flex-wrap: wrap; gap: 14px; padding: 0; margin: 0 0 20px; border: 0; }
+.merchantBrandChoices legend { font-size: 13px; color: #52657d; margin-bottom: 10px; }
+.merchantBrandChoice { display: flex; align-items: center; gap: 12px; padding: 16px 20px; min-width: 210px; border: 1px solid #dbe4ee; border-radius: 10px; background: #fff; cursor: pointer; }
+.merchantBrandChoice.isSelected { border-color: #2968d8; background: #f5f8ff; }
+.merchantBrandChoice input { accent-color: #2968d8; }
+.merchantBrandChoice small { display: block; margin-top: 5px; color: #697e94; font-size: 12px; }
+.merchantBrandChoice:focus-within { outline: 2px solid #2968d8; outline-offset: 3px; }
+.merchantBrandChoices:disabled label { cursor: default; opacity: .7; }
+.merchantRightsRules { padding: 16px; background: #f6f8fb; border-radius: 8px; color: #52657d; line-height: 1.7; }
+.merchantRightsRules p { margin: 7px 0 0; font-size: 13px; }
+.merchantRightsPage .priceAppealActions { flex-wrap: wrap; align-items: center; }
+.merchantRightsPage .workspaceSummary strong { font-variant-numeric: tabular-nums; }

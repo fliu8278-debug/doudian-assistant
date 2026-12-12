@@ -1,0 +1,89 @@
+export const MERCHANT_RIGHTS_URL = 'https://fxg.jinritemai.com/ffa/growth-merchant/rights?source=fxg-menu';
+export const MERCHANT_BRANDS = { skechers: '斯凯奇', fila: '斐乐' } as const;
+export type MerchantBrand = keyof typeof MERCHANT_BRANDS;
+export type MerchantRightsInput = { shopId: string; brand: MerchantBrand };
+export type MerchantRightsProgress = { page: number; index: number; productId: string; productTitle?: string; handledSkuIds?: string[] };
+export class MerchantRightsPause extends Error {}
+export type MerchantRightsResult = {
+  id: string; title: string; style: string; sku: string; status: 'success' | 'failed' | 'skipped'; message: string;
+};
+export type MerchantRightsTask = {
+  id: string; shopId: string; brand: MerchantBrand;
+  status: 'running' | 'stopping' | 'paused' | 'complete' | 'failed';
+  message: string; results: MerchantRightsResult[];
+  progress?: MerchantRightsProgress;
+};
+export type MerchantRightsOptions = {
+  signal?: AbortSignal;
+  onStep?: (message: string) => void;
+  onResult?: (result: MerchantRightsResult) => void;
+  progress?: MerchantRightsProgress;
+  onCheckpoint?: (progress: MerchantRightsProgress) => void;
+};
+
+export function validateMerchantRightsInput(input: MerchantRightsInput): MerchantRightsInput {
+  if (!input.shopId?.trim()) throw new Error('请选择店铺');
+  if (input.brand !== 'skechers' && input.brand !== 'fila') throw new Error('请选择有效品牌');
+  return { shopId: input.shopId.trim(), brand: input.brand };
+}
+
+export function extractStyleNumbers(text: string, brand: MerchantBrand = 'skechers'): string[] {
+  if (brand === 'fila') text = text.replace(/货号\s*[（(]产品型号[）)]/g, '货号');
+  const parameter = text.match(/(?:货号|款号|品名)\s*[:：]?\s*([^\r\n]+)/)?.[1] ?? '';
+  if (brand === 'fila') {
+    const styles = [...new Set(parameter.match(/\b(?=[A-Za-z0-9]*\d)[A-Za-z0-9]{10,11}\b/g) ?? [])];
+    return styles.length === 1 ? [styles[0].slice(0, 10)] : styles;
+  }
+  return [...new Set(parameter.match(/\b(?:[A-Za-z]{1,5})?\d{5,}(?:[A-Za-z]\d*)?\b/g) ?? [])];
+}
+
+function gender(text: string): '男' | '女' | '' {
+  if (/男女|情侣|通用/.test(text)) return '';
+  return /女/.test(text) ? '女' : /男/.test(text) ? '男' : '';
+}
+
+function colorWords(text: string) {
+  // Only remove size, gender and color codes; preserve meaningful color names.
+  return text.replace(/^[\d.]+\//, '').replace(/\/[\d.]+(?:\s*.*)?$/, '')
+    .replace(/男女同款|女款|男款|女子|男子|女-|男-/g, '').replace(/[A-Z]{2,8}/g, '')
+    .replace(/[()（）\s/,_\-]/g, '').replace(/白色/g, '白').replace(/黑色/g, '黑');
+}
+
+/** Matches names, never position or color code alone. Unknown nicknames remain unmatched. */
+export function matchMerchantSpec(source: string, options: string[], referenceColors: string[] = [], productGender = '', brand: MerchantBrand = 'skechers'): string | null {
+  const size = source.match(/^([^/]+)\//)?.[1].trim();
+  if (!size) return null;
+  const sourceGender = gender(source);
+  const sourceCode = source.match(/(?:\/|-)([A-Z]{2,8})(?=[(（/]|$)/)?.[1];
+  const aliases: Record<string, string> = { 原味酸奶: '白', 熊猫奥利奥: '黑白' };
+  const sourceWords = colorWords(source.slice(source.indexOf('/') + 1));
+  const shoe = brand === 'fila' && size.match(/^(\d+(?:\.\d+)?)码\s*内长\s*(\d+(?:\.\d+)?)cm$/i);
+  const filaSize = shoe || (brand === 'fila' && size.match(/^(\d+)cm$/i));
+  const alias = Object.entries(aliases).find(([name]) => sourceWords.includes(name))?.[1];
+  const reference = referenceColors.filter(color => sourceCode && color.includes(sourceCode) &&
+    (!sourceGender || !gender(color) || gender(color) === sourceGender));
+  const candidates = options.filter(option => {
+    const targetGender = gender(option) || gender(productGender);
+    if (sourceGender && targetGender && sourceGender !== targetGender) return false;
+    if (filaSize) {
+      const parts = shoe
+        ? option.match(/^(.+)\/(\d+(?:\.\d+)?)[(（]\2码\/内长(\d+(?:\.\d+)?)cm[)）]$/i)
+        : option.match(/^(.+)\/(\d+)(?:cm)?$/i);
+      if (!parts || parts[2] !== filaSize[1]) return false;
+      if (shoe && Number(parts[3]) !== Number(shoe[2])) return false;
+      const targetCode = parts[1].match(/-([A-Z]{2,8})$/)?.[1];
+      return Boolean(sourceWords) && colorWords(parts[1]) === sourceWords &&
+        (!sourceCode || !targetCode || sourceCode === targetCode);
+    }
+    if (option.match(/\/([^/]+)$/)?.[1].trim() !== size) return false;
+    const targetWords = colorWords(option.slice(0, option.lastIndexOf('/')));
+    if (targetWords === sourceWords || (sourceWords.length >= 2 && targetWords.startsWith(sourceWords))) return true;
+    if (alias && targetWords === alias && sourceCode && option.includes('/' + sourceCode)) return true;
+    // A reference SKU may explicitly spell out the color, e.g. 荔枝气泡冰/OFWT(乳白色).
+    return reference.some(color => {
+      const words = colorWords(color);
+      return words.startsWith(sourceWords) && words.includes(targetWords) && targetWords.length >= 2;
+    });
+  });
+  return candidates.length === 1 ? candidates[0] : null;
+}

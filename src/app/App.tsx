@@ -9,6 +9,7 @@ import { ShopList } from './pages/shops/ShopList';
 import { SearchAfterViewWorkbench } from './pages/search-after-view/SearchAfterViewWorkbench';
 import { ExecutionRecords } from './pages/execution-records/ExecutionRecords';
 import { PriceAppealWorkbench } from './pages/price-appeal/PriceAppealWorkbench';
+import { MerchantRightsWorkbench } from './pages/merchant-rights/MerchantRightsWorkbench';
 import { updateActionLabel, useUpdater, type UpdateState } from './updater';
 import { runVideoFrameBatch, type VideoFrameBatchTask } from './videoFrameBatch';
 
@@ -20,6 +21,7 @@ type Page =
   | 'nationalSubsidyCoupon'
   | 'newcomerGift'
   | 'priceAppeal'
+  | 'merchantRights'
   | 'productSearch'
   | 'searchAfterView'
   | 'titleCheck'
@@ -40,6 +42,7 @@ const PAGE_GROUPS: Partial<Record<Page, NavGroupName>> = {
   nationalSubsidyCoupon: 'marketing',
   newcomerGift: 'marketing',
   priceAppeal: 'marketing',
+  merchantRights: 'marketing',
   productSearch: 'products',
   searchAfterView: 'products',
   titleCheck: 'products',
@@ -172,6 +175,7 @@ export function App() {
             <button className={navClass(page === 'nationalSubsidyCoupon', 'sidebarNavItem sidebarNavChild')} onClick={() => navigate('nationalSubsidyCoupon')} type="button"><NavIcon name="subsidy" />国补优惠券</button>
             <button className={navClass(page === 'newcomerGift', 'sidebarNavItem sidebarNavChild')} onClick={() => navigate('newcomerGift')} type="button"><NavIcon name="gift" />新人礼金</button>
             <button className={navClass(page === 'priceAppeal', 'sidebarNavItem sidebarNavChild')} onClick={() => navigate('priceAppeal')} type="button"><NavIcon name="list" />申诉议价</button>
+            <button className={navClass(page === 'merchantRights', 'sidebarNavItem sidebarNavChild')} onClick={() => navigate('merchantRights')} type="button"><NavIcon name="gift" />商家权益</button>
           </SidebarNavGroup>
           <SidebarNavGroup expanded={expandedGroups.products} group="products" label="商品" onToggle={toggleGroup}>
             <button className={navClass(page === 'productSearch', 'sidebarNavItem sidebarNavChild')} onClick={() => navigate('productSearch')} type="button"><NavIcon name="search" />商品搜索</button>
@@ -218,6 +222,8 @@ export function App() {
           <NewcomerGiftWorkbench currentShop={currentShop} shops={shops} />
         ) : page === 'priceAppeal' ? (
           <PriceAppealWorkbench currentShop={currentShop} shops={shops} />
+        ) : page === 'merchantRights' ? (
+          <MerchantRightsWorkbench key={currentShop?.id} currentShop={currentShop} />
         ) : page === 'productCoupon' ? (
           <ProductCouponWorkbench currentShop={currentShop} shops={shops} />
         ) : page === 'nationalSubsidyCoupon' ? (

@@ -3,7 +3,7 @@ import type { AppDatabase } from './database';
 import { listRecentCouponBatches } from './couponTasks';
 import { listRecentNewcomerGiftBatches } from './newcomerGiftTasks';
 
-export type ExecutionKind = 'fan' | 'product' | 'national' | 'legacy' | 'newcomerGift' | 'searchAfterView' | 'videoFrameExtraction' | 'priceAppeal';
+export type ExecutionKind = 'fan' | 'product' | 'national' | 'legacy' | 'newcomerGift' | 'searchAfterView' | 'videoFrameExtraction' | 'priceAppeal' | 'merchantRights';
 export type ExecutionStatus = 'pending' | 'running' | 'stopping' | 'success' | 'failed' | 'partial' | 'waiting_confirm' | 'paused' | 'complete' | 'interrupted';
 export type ExecutionRecord = {
   id: string;
@@ -54,7 +54,7 @@ export function listExecutionRecords(db: AppDatabase, limit = 100): ExecutionRec
   }));
   const rows = db.prepare('select * from execution_runs order by created_at desc limit ?').all(limit) as Array<Record<string, unknown>>;
   const runRecords = rows.map((row) => {
-    const status = row.status === 'running' && row.kind !== 'priceAppeal' ? 'interrupted' : row.status as ExecutionStatus;
+    const status = row.status === 'running' && !['priceAppeal', 'merchantRights'].includes(String(row.kind)) ? 'interrupted' : row.status as ExecutionStatus;
     const savedTasks = JSON.parse(String(row.tasks_json ?? '[]')) as ExecutionRecord['tasks'];
     return { id: String(row.id), kind: row.kind as ExecutionKind, title: String(row.title), status, totalCount: Number(row.total_count), successCount: Number(row.success_count), failedCount: Number(row.failed_count), createdAt: String(row.created_at), updatedAt: String(row.updated_at), message: String(row.message ?? ''), tasks: savedTasks.length ? savedTasks : [{ id: String(row.id), sku: String(row.sku ?? ''), status, message: String(row.message ?? '') }] };
   });

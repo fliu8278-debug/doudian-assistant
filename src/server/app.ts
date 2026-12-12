@@ -12,6 +12,7 @@ import { shopsRouter } from './routes/shops';
 import { createVideoFrameExtractionRouter } from './routes/videoFrameExtraction';
 import { executionRecordsRouter } from './routes/executionRecords';
 import { priceAppealsRouter } from './routes/priceAppeals';
+import { merchantRightsRouter } from './routes/merchantRights';
 import { VideoFrameExtractionManager } from './videoFrameExtraction';
 import { db } from './db';
 export { closeDoudianShopContexts } from '../rpa/doudianSession';
@@ -34,6 +35,7 @@ export function createApp(staticDir = defaultStaticDir()) {
   app.use('/api', productCouponsRouter);
   app.use('/api', searchAfterViewRouter);
   app.use('/api', priceAppealsRouter);
+  app.use('/api', merchantRightsRouter);
   app.use('/api', createVideoFrameExtractionRouter(new VideoFrameExtractionManager({
     ffmpegPath: process.env.DOUDIAN_FFMPEG_PATH || resolve('vendor', 'ffmpeg', 'win32-x64', 'ffmpeg.exe'),
     ffprobePath: process.env.DOUDIAN_FFPROBE_PATH || resolve('vendor', 'ffmpeg', 'win32-x64', 'ffprobe.exe'),

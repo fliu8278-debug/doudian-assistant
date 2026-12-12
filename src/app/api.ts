@@ -1,6 +1,7 @@
 import type { CouponBatch, CouponRow, NewcomerGiftBatch, NewcomerGiftRow, NewShop, Shop, ShopStatus } from '../shared/types';
 import type { ProductSelectionMode } from '../rpa/priceRange';
 import type { PriceAppealInput, PriceAppealTask } from '../shared/priceAppeal';
+import type { MerchantRightsInput, MerchantRightsTask } from '../shared/merchantRights';
 
 export type VideoFrameExtractionJob = {
   id: string;
@@ -28,7 +29,7 @@ export type SearchAfterViewTask = {
 
 export type ExecutionRecord = {
   id: string;
-  kind: 'fan' | 'product' | 'national' | 'legacy' | 'newcomerGift' | 'searchAfterView' | 'videoFrameExtraction' | 'priceAppeal';
+  kind: 'fan' | 'product' | 'national' | 'legacy' | 'newcomerGift' | 'searchAfterView' | 'videoFrameExtraction' | 'priceAppeal' | 'merchantRights';
   title: string;
   status: string;
   totalCount: number;
@@ -220,6 +221,30 @@ export async function getLatestPriceAppealTask(shopId: string) {
 
 export async function stopPriceAppealTask(id: string) {
   return readJson<PriceAppealTask>(await fetch(`/api/price-appeals/${encodeURIComponent(id)}/stop`, { method: 'POST' }));
+}
+
+export async function startMerchantRights(input: MerchantRightsInput) {
+  return readJson<MerchantRightsTask>(await fetch('/api/merchant-rights', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input)
+  }));
+}
+
+export async function getMerchantRightsTask(id: string) {
+  return readJson<MerchantRightsTask>(await fetch(`/api/merchant-rights/${encodeURIComponent(id)}`));
+}
+
+export async function getLatestMerchantRightsTask(shopId: string) {
+  return readJson<{ task: MerchantRightsTask | null }>(await fetch(`/api/merchant-rights?shopId=${encodeURIComponent(shopId)}`));
+}
+
+export async function stopMerchantRightsTask(id: string) {
+  return readJson<MerchantRightsTask>(await fetch(`/api/merchant-rights/${encodeURIComponent(id)}/stop`, { method: 'POST' }));
+}
+
+export async function openMerchantTaobaoLogin(shopId: string) {
+  return readJson<{ opened: boolean }>(await fetch('/api/merchant-rights-login', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shopId })
+  }));
 }
 
 async function readJson<T>(response: Response) {

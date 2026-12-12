@@ -1,0 +1,52 @@
+import { describe, expect, it } from 'vitest';
+import { extractStyleNumbers, matchMerchantSpec, validateMerchantRightsInput } from './merchantRights';
+
+describe('商家权益已验证匹配规则', () => {
+  it('只从款号参数读取，多个款号整款跳过，尺码与日期不是款号', () => {
+    expect(extractStyleNumbers('品牌 Skechers\n品名\n117685/118330\n上市时间\n2025年夏季')).toEqual(['117685', '118330']);
+    expect(extractStyleNumbers('货号\n896209\n尺码\n35 36 37')).toEqual(['896209']);
+    expect(extractStyleNumbers('尺码 35 36\n吊牌价 699元')).toEqual([]);
+  });
+  it('颜色文字近义且尺码完全一致才匹配，不能只凭代码混选颜色', () => {
+    expect(matchMerchantSpec('38.5/原味酸奶/WHT(女款)', ['女-白/WHT/38.5', '女-白/WHT/38'], ['原味酸奶/WHT(女款)'])).toBe('女-白/WHT/38.5');
+    expect(matchMerchantSpec('36/青梅气泡冰/SAGE', ['青梅气泡冰/SAGE(薄荷绿)/36'])).toBe('青梅气泡冰/SAGE(薄荷绿)/36');
+    expect(matchMerchantSpec('42.5/男款-椰乳大理石奶茶(黑色/灰色)/BKGY', ['大灰熊/BKGY/42.5'])).toBeNull();
+    expect(matchMerchantSpec('39/男款-黑色/灰色/BKGY', ['黑色/灰色/BKGY/39.5'])).toBeNull();
+    expect(matchMerchantSpec('36/黑色/紫色/BKPR', ['黑色/自然色/BKNT/36'])).toBeNull();
+  });
+  it('隔离男女款，同名同尺码有歧义时跳过', () => {
+    expect(matchMerchantSpec('39/男款-黑色/白色/BKW', ['女-黑色/白色/BKW/39'], [], '女')).toBeNull();
+    expect(matchMerchantSpec('39/黑色/BK', ['黑色/BK/39', '男-黑色/BK/39'])).toBeNull();
+  });
+  it('服装和包沿用颜色与精确尺码核对，字母尺码、均码不按鞋码排除', () => {
+    expect(matchMerchantSpec('XL/男款-黑色/BBK', ['男款-黑色/BBK/L', '男款-黑色/BBK/XL'])).toBe('男款-黑色/BBK/XL');
+    expect(matchMerchantSpec('均码/黑色/BBK', ['黑色/BBK/均码', '白色/WHT/均码'])).toBe('黑色/BBK/均码');
+    expect(matchMerchantSpec('XL/男款-黑色/BBK', ['女款-黑色/BBK/XL', '男款-黑色/BBK/L'])).toBeNull();
+    expect(matchMerchantSpec('均码/黑色/BBK', ['白色/BBK/均码'])).toBeNull();
+  });
+  it('斐乐仅对唯一的 11 位款号去尾，保留前导零，不合并只差末位的不同款号', () => {
+    expect(extractStyleNumbers('货号（产品型号）\nK15B643903\n全部参数', 'fila')).toEqual(['K15B643903']);
+    expect(extractStyleNumbers('货号(产品型号)：K15B642101F', 'fila')).toEqual(['K15B642101']);
+    expect(extractStyleNumbers('货号：F12M421101A', 'fila')).toEqual(['F12M421101']);
+    expect(extractStyleNumbers('货号：01234567891', 'fila')).toEqual(['0123456789']);
+    expect(extractStyleNumbers('款号：F12M421101', 'fila')).toEqual(['F12M421101']);
+    expect(extractStyleNumbers('货号：F12M421101A/F12M421101B', 'fila')).toEqual(['F12M421101A', 'F12M421101B']);
+    expect(extractStyleNumbers('货号：01234567891', 'skechers')).toEqual(['01234567891']);
+  });
+  it('斐乐童装按厘米数和颜色匹配，童鞋同时核对鞋码、内长与完整配色', () => {
+    const fila = (source: string, options: string[]) => matchMerchantSpec(source, options, [], '', 'fila');
+    expect(fila('110cm/牧筠白-IV', ['牧筠白-IV/110', 'RD宝蓝-NV/110', '牧筠白-IV/120'])).toBe('牧筠白-IV/110');
+    expect(fila('110cm/牧筠白-IV', ['牧筠白-IV/110', '牧筠白-IV/110cm'])).toBeNull();
+    expect(matchMerchantSpec('110cm/牧筠白-IV', ['牧筠白-IV/110'])).toBeNull();
+    const shoe = '雨雾灰/斐乐白-NW/42(42码/内长26.0cm)';
+    expect(fila('42码 内长26.0cm/雨雾灰/斐乐白-NW', [shoe])).toBe(shoe);
+    expect(fila('42码 内长26.0cm/斐乐白-WT', [shoe, '斐乐白-WT/42(42码/内长25.5cm)',
+      '斐乐白-WT/41(42码/内长26.0cm)', '斐乐白-WT/42(41码/内长26.0cm)', '斐乐白/黑-WT/42(42码/内长26.0cm)'])).toBeNull();
+    expect(fila('42码 内长26.0cm/斐乐白-WT', ['斐乐白-WT/42(42码/内长26.0cm)'])).toBe('斐乐白-WT/42(42码/内长26.0cm)');
+  });
+  it('允许斯凯奇与斐乐，拒绝无效店铺', () => {
+    expect(validateMerchantRightsInput({ shopId: 's1', brand: 'skechers' })).toEqual({ shopId: 's1', brand: 'skechers' });
+    expect(validateMerchantRightsInput({ shopId: 's1', brand: 'fila' })).toEqual({ shopId: 's1', brand: 'fila' });
+    expect(() => validateMerchantRightsInput({ shopId: '', brand: 'skechers' })).toThrow('店铺');
+  });
+});
