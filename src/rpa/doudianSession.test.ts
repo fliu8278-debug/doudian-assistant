@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { launchShopContext } from './doudianSession';
+import type { Page } from 'playwright';
+import { findReusablePage, launchShopContext } from './doudianSession';
+import { DOUDIAN_HOME_URL } from './browser';
+import { MERCHANT_RIGHTS_URL } from '../shared/merchantRights';
 
 let tempDir = '';
 
@@ -12,6 +15,13 @@ afterEach(() => {
 });
 
 describe('店铺浏览器启动', () => {
+  it('同步首页时保留商家权益弹窗，已有首页时仅复用首页', () => {
+    const rights = { url: () => MERCHANT_RIGHTS_URL } as Page;
+    const home = { url: () => DOUDIAN_HOME_URL } as Page;
+    expect(findReusablePage([rights], DOUDIAN_HOME_URL)).toBeUndefined();
+    expect(findReusablePage([rights, home], DOUDIAN_HOME_URL)).toBe(home);
+    expect(findReusablePage([rights, home], MERCHANT_RIGHTS_URL)).toBe(rights);
+  });
   it('uses a separate runtime profile when the saved profile is occupied', async () => {
     const paths: string[] = [];
     const context = {} as Awaited<ReturnType<typeof launchShopContext>>;

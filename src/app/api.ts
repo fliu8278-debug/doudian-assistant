@@ -1,7 +1,8 @@
 import type { CouponBatch, CouponRow, NewcomerGiftBatch, NewcomerGiftRow, NewShop, Shop, ShopStatus } from '../shared/types';
 import type { ProductSelectionMode } from '../rpa/priceRange';
 import type { PriceAppealInput, PriceAppealTask } from '../shared/priceAppeal';
-import type { MerchantRightsInput, MerchantRightsTask } from '../shared/merchantRights';
+import type { ManualSpecResult, MerchantRightsInput, MerchantRightsTask } from '../shared/merchantRights';
+import { NO_APPEAL_DIALOG } from '../shared/merchantRights';
 
 export type VideoFrameExtractionJob = {
   id: string;
@@ -65,8 +66,10 @@ export async function deleteShop(shopId: string) {
   return readJson<{ ok: boolean }>(response);
 }
 
-export async function openShopLogin(shopId: string) {
-  const response = await fetch(`/api/shops/${shopId}/open-login`, { method: 'POST' });
+export async function openShopLogin(shopId: string, url?: string) {
+  const response = await fetch(`/api/shops/${shopId}/open-login`, {
+    method: 'POST', ...(url ? { headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ url }) } : {})
+  });
   return readJson<{ opened: boolean; reused: boolean }>(response);
 }
 
@@ -221,6 +224,31 @@ export async function getLatestPriceAppealTask(shopId: string) {
 
 export async function stopPriceAppealTask(id: string) {
   return readJson<PriceAppealTask>(await fetch(`/api/price-appeals/${encodeURIComponent(id)}/stop`, { method: 'POST' }));
+}
+
+export async function autoFillMerchantDialog(shopId: string, signal: AbortSignal) {
+  const response = await fetch('/api/merchant-rights/auto-fill', {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shopId, submit: false }), signal
+  });
+  if (response.status === 204) return null;
+  return readJson<{ rows: ManualSpecResult[]; message: string }>(response);
+}
+
+export async function matchMerchantDialog(shopId: string, signal: AbortSignal, submit: boolean) {
+  const deadline = Date.now() + 120_000;
+  while (true) {
+    signal.throwIfAborted();
+    const response = await fetch('/api/merchant-rights/match', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ shopId, submit }), signal
+    });
+    try {
+      return await readJson<{ rows: ManualSpecResult[]; message: string }>(response);
+    } catch (error) {
+      // Only the preflight "no dialog" result is safe to retry. Never resend on an uncertain submission.
+      if (response.status !== 400 || !(error instanceof Error) || error.message !== NO_APPEAL_DIALOG || Date.now() >= deadline) throw error;
+      await new Promise(resolve => setTimeout(resolve, 1000));
+    }
+  }
 }
 
 export async function startMerchantRights(input: MerchantRightsInput) {

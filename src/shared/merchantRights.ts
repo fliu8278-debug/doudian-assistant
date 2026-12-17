@@ -1,6 +1,10 @@
 export const MERCHANT_RIGHTS_URL = 'https://fxg.jinritemai.com/ffa/growth-merchant/rights?source=fxg-menu';
+export const NO_APPEAL_DIALOG = '请先在软件的店铺浏览器中打开「批量申诉」弹窗，并选择本店同款商品。';
 export const MERCHANT_BRANDS = { skechers: '斯凯奇', fila: '斐乐' } as const;
 export type MerchantBrand = keyof typeof MERCHANT_BRANDS;
+export type ManualSpecResult = {
+  id: string; sku: string; brand?: MerchantBrand; status: 'matched' | 'kept' | 'submitted' | 'unmatched' | 'failed'; message: string;
+};
 export type MerchantRightsInput = { shopId: string; brand: MerchantBrand; startPage?: number };
 export type MerchantRightsProgress = { page: number; index: number; productId: string; productTitle?: string; handledSkuIds?: string[] };
 export class MerchantRightsPause extends Error {}
@@ -62,6 +66,23 @@ function filaSpecLabel(text: string) {
 
 function skechersColorCode(color: string) {
   return color.match(/(?:^|[/-])\s*([A-Z]{2,8})\s*(?=[(（/]|$)/i)?.[1].toUpperCase();
+}
+
+export function brandFromProductTitle(title: string): MerchantBrand | undefined {
+  const name = title.normalize('NFKC');
+  const skechers = /斯凯奇|斯凯彻斯|skechers/i.test(name);
+  const fila = /斐乐|(?:^|[^a-z])fila(?:kids|fusion|golf|sport)?(?![a-z])/i.test(name);
+  if (skechers === fila) return undefined;
+  return skechers ? 'skechers' : 'fila';
+}
+
+export function matchSelectedProductSpec(source: string, options: string[], title: string, brand: MerchantBrand) {
+  if (brand === 'skechers') {
+    const code = skechersColorCode(source.slice(source.indexOf('/') + 1));
+    if (!code) return null;
+    options = options.filter(option => skechersColorCode(option.slice(0, option.lastIndexOf('/'))) === code);
+  }
+  return matchMerchantSpec(source, options, [], title, brand);
 }
 
 /** Require a unique match. Skechers uses the same color code for different display names. */

@@ -1,15 +1,22 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Shop } from '../../../shared/types';
-import { MERCHANT_BRANDS, type MerchantBrand, type MerchantRightsTask } from '../../../shared/merchantRights';
-import { getLatestMerchantRightsTask, getMerchantRightsTask, openMerchantTaobaoLogin, startMerchantRights, stopMerchantRightsTask } from '../../api';
+import { MERCHANT_BRANDS, MERCHANT_RIGHTS_URL, type MerchantBrand, type MerchantRightsTask } from '../../../shared/merchantRights';
+import { autoFillMerchantDialog, getLatestMerchantRightsTask, getMerchantRightsTask, matchMerchantDialog, openMerchantTaobaoLogin, openShopLogin, startMerchantRights, stopMerchantRightsTask } from '../../api';
 
 const statuses = { running: '执行中', stopping: '正在停止', paused: '已暂停', complete: '已结束', failed: '失败' };
 export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop }) {
   const [brand, setBrand] = useState<MerchantBrand>(() => /斐乐|fila/i.test(currentShop?.name ?? '') ? 'fila' : 'skechers');
+  const [manualMode, setManualMode] = useState(false);
   const [task, setTask] = useState<MerchantRightsTask | null>(null);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
+  const [matching, setMatching] = useState<AbortController | null>(null);
+  useEffect(() => () => matching?.abort(), [matching]);
+  const [paused, setPaused] = useState(false);
+  const [watchError, setWatchError] = useState('');
+  const pendingFill = useRef<ReturnType<typeof autoFillMerchantDialog> | null>(null);
+  const acting = useRef(false);
   const [restoring, setRestoring] = useState(true);
   const [startPage, setStartPage] = useState('');
   const invalidPage = startPage !== '' && (!/^\d+$/.test(startPage) || !Number.isSafeInteger(Number(startPage)) || Number(startPage) < 1);
@@ -42,10 +49,46 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
     return () => { active = false; window.clearTimeout(timer); };
   }, [task?.id, running]);
 
-  async function action(type: 'start' | 'stop' | 'login') {
+  useEffect(() => {
+    setWatchError('');
+    if (!manualMode || paused || !selectedShopId || restoring || running) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let timer: number;
+    const poll = async () => {
+      if (!acting.current) {
+        const request = autoFillMerchantDialog(selectedShopId, signal);
+        pendingFill.current = request;
+        try {
+          await request;
+          if (signal.aborted) return;
+          setWatchError('');
+        } catch (e) {
+          if (signal.aborted) return;
+          setWatchError(e instanceof Error ? e.message : '自动匹配暂时不可用，正在重试。');
+        } finally {
+          if (pendingFill.current === request) pendingFill.current = null;
+        }
+      }
+      if (!signal.aborted) timer = window.setTimeout(poll, 900);
+    };
+    void poll();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [manualMode, paused, selectedShopId, restoring, running]);
+
+  async function action(type: 'start' | 'stop' | 'login' | 'match' | 'open') {
+    acting.current = true;
     setError(''); setNotice(''); setBusy(true);
     try {
-      if (type === 'start') {
+      // Let an in-flight fill release the shop before opening or submitting the form.
+      if (manualMode) await pendingFill.current;
+      if (type === 'open') {
+        await openShopLogin(selectedShopId, MERCHANT_RIGHTS_URL);
+      } else if (type === 'match') {
+        const controller = new AbortController();
+        setMatching(controller);
+        await matchMerchantDialog(selectedShopId, controller.signal, true);
+      } else if (type === 'start') {
         const started = await startMerchantRights({ shopId: selectedShopId, brand, startPage: startPage ? Number(startPage) : undefined });
         setStartPage('');
         setTask(started);
@@ -59,8 +102,10 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
         await openMerchantTaobaoLogin(selectedShopId);
         setNotice('淘宝已在店铺浏览器打开。已登录可直接开始，页面要求验证时再扫码。');
       }
-    } catch (e) { setError(e instanceof Error ? e.message : '操作失败'); }
-    finally { setBusy(false); }
+    } catch (e) {
+      if (e instanceof Error && e.name === 'AbortError') setNotice('已请求停止。若已点击确认申诉，请到抖店核对受理状态。');
+      else setError(e instanceof Error ? e.message : '操作失败');
+    } finally { acting.current = false; setBusy(false); setMatching(null); }
   }
   const selectedTask = task?.brand === brand ? task : null;
   const results = selectedTask?.results ?? [];
@@ -70,19 +115,48 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
   const selectedBrand = MERCHANT_BRANDS[brand];
   return <div className="workspacePage priceAppealPage merchantRightsPage">
     <div className="workspaceBreadcrumb">营销 / 商家权益</div>
-    <header className="workspaceHeader"><div><h1>商家权益</h1><p>上架品牌同款，按颜色和尺码逐项匹配本店商品后提交申诉。</p></div>
-      <span className="workspaceHint">{selectedTask ? statuses[selectedTask.status] : '未开始'}</span></header>
+    <header className="workspaceHeader"><div><h1>商家权益</h1><p>上架品牌同款 · 可以手动选商品后匹配规格，也可以运行自动申诉任务。</p></div>
+      <span className="workspaceHint">{manualMode ? (matching ? '匹配中' : '手动选商品') : selectedTask ? statuses[selectedTask.status] : '未开始'}</span></header>
     <fieldset className="merchantBrandChoices" disabled={running || busy || restoring}>
-      <legend>选择品牌</legend>
-      {(['skechers', 'fila'] as const).map(value => <label key={value} className={brand === value ? 'merchantBrandChoice isSelected' : 'merchantBrandChoice'}>
-        <input type="radio" name="merchant-brand" value={value} checked={brand === value} onChange={() => { setBrand(value); setStartPage(''); setResultPage(1); setError(''); }} />
+      <legend>选择操作方式</legend>
+      {(['skechers', 'fila'] as const).map(value => <label key={value} className={!manualMode && brand === value ? 'merchantBrandChoice isSelected' : 'merchantBrandChoice'}>
+        <input type="radio" name="merchant-brand" value={value} checked={!manualMode && brand === value} onChange={() => {
+          setManualMode(false);
+          if (brand !== value) { setBrand(value); setStartPage(''); setResultPage(1); }
+          setError(''); setNotice('');
+        }} />
         <span><strong>{MERCHANT_BRANDS[value]}</strong><small>{value === 'skechers' ? '使用淘宝原款号查询' : '11 位款号去掉末位，用前 10 位查询'}</small></span>
       </label>)}
+      <label className={manualMode ? 'merchantBrandChoice isSelected' : 'merchantBrandChoice'}>
+        <input type="radio" name="merchant-brand" value="manual" checked={manualMode}
+          onChange={() => { setManualMode(true); setPaused(false); setError(''); setNotice(''); }} />
+        <span><strong>手动选商品</strong><small>自动匹配颜色和尺码</small></span>
+      </label>
     </fieldset>
     {error ? <div className="errorBanner" role="alert">{error}</div> : null}
     {notice ? <p role="status">{notice}</p> : null}
+    {manualMode ? <section className="workspaceCard priceAppealSettings priceAppealProgress" aria-labelledby="manual-spec-title">
+      <div className="priceAppealActions">
+        <strong id="manual-spec-title">{!selectedShopId ? '请先登录店铺' : matching ? '正在处理申诉' : paused || running ? '自动匹配已暂停' : '自动匹配已开启'}</strong>
+        <button type="button" className="primaryButton" disabled={!selectedShopId || running || busy || restoring}
+          onClick={() => void action('open')}>打开商家权益</button>
+        <button type="button" className="secondaryButton" aria-describedby="manual-spec-help"
+          disabled={!selectedShopId || running || busy || restoring} onClick={() => setPaused(!paused)}>
+          {paused ? '继续自动匹配' : '暂停自动匹配'}
+        </button>
+        <button type="button" className="secondaryButton" aria-describedby="manual-spec-help"
+          disabled={!selectedShopId || running || busy || restoring} onClick={() => void action('match')}>
+          {matching ? '等待选品或处理中…' : '匹配当前弹窗并提交'}
+        </button>
+        {matching && <button type="button" className="secondaryButton" onClick={() => matching.abort()}>停止本次匹配</button>}
+      </div>
+      <small id="manual-spec-help">在软件的店铺浏览器打开「批量申诉」，选完所有「本店同款商品」后自动填写颜色和尺码。按商品标题识别品牌，斯凯奇看字母色号，斐乐看完整配色。</small>
+      <small>只填空白规格，匹配不到的留空。自动匹配不会提交申诉，核对后可在抖店确认或点击「匹配当前弹窗并提交」。离开手动模式即停止自动匹配。</small>
+      {watchError && <div role="alert" className="errorBanner">{watchError}</div>}
+      {matching && <div role="status">请在 2 分钟内打开批量申诉并选品，匹配后自动提交。</div>}
+    </section> : <>
       <section className="workspaceCard priceAppealSettings" aria-label="商家权益设置">
-        <div className="merchantRightsRules"><strong>{selectedBrand} · 执行规则</strong>
+        <div className="merchantRightsRules"><strong>自动申诉 · {selectedBrand}</strong>
           <p>从上到下逐个检查商品，包括鞋、服装和包。当前页全部处理完再翻页。</p>
           <p>任意SKU已有申诉记录，视为整款已做过，记录原因后继续下一款。</p>
           <p>每日申诉满 400 个规格自动暂停。进度按店铺和品牌保存，次日点击开始后从上次停下的位置继续。</p>
@@ -119,5 +193,6 @@ export function MerchantRightsWorkbench({ currentShop }: { currentShop?: Shop })
           <div className="priceAppealActions"><button className="secondaryButton" disabled={visiblePage === 1} type="button" onClick={() => setResultPage(visiblePage - 1)}>上一页</button><span>第 {visiblePage} / {pageCount} 页 · 每页 20 条</span><button className="secondaryButton" disabled={visiblePage === pageCount} type="button" onClick={() => setResultPage(visiblePage + 1)}>下一页</button></div>
         </> : <p>开始后显示处理结果，历史记录保存在左侧“执行记录”。</p>}
       </section>
+    </>}
   </div>;
 }

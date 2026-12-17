@@ -1,8 +1,46 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { autoFillMerchantDialog, matchMerchantDialog } from './api';
+import { NO_APPEAL_DIALOG } from '../shared/merchantRights';
 import { createProductCouponBatch, createVideoFrameExtraction, deleteShop, getSearchAfterViewTask, getVideoFrameExtraction, pauseSearchAfterViewTask, startSearchAfterView } from './api';
 
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+it('手动选品的自动检测使用独立接口，只填规格，等待时不产生结果', async () => {
+  const fetchMock = vi.fn().mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(Response.json({ rows: [], message: '已填 1 项' }));
+  vi.stubGlobal('fetch', fetchMock);
+  const { signal } = new AbortController();
+  expect(await autoFillMerchantDialog('shop', signal)).toBeNull();
+  expect((await autoFillMerchantDialog('shop', signal))?.message).toBe('已填 1 项');
+  for (const [url, init] of fetchMock.mock.calls) {
+    expect(url).toBe('/api/merchant-rights/auto-fill');
+    expect(init.signal).toBe(signal);
+    expect(JSON.parse(init.body)).toEqual({ shopId: 'shop', submit: false });
+  }
+});
+
+it('仅在弹窗尚未打开时等待，平台受理未确认也不重复发送', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: NO_APPEAL_DIALOG }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ rows: [], message: '未确认平台受理' }));
+  vi.stubGlobal('fetch', fetchMock);
+  const result = await matchMerchantDialog('shop', new AbortController().signal, true);
+  expect(result.message).toBe('未确认平台受理');
+  expect(fetchMock).toHaveBeenCalledTimes(2);
+  fetchMock.mockRejectedValueOnce(new Error('连接中断'));
+  await expect(matchMerchantDialog('shop', new AbortController().signal, true)).rejects.toThrow('连接中断');
+  expect(fetchMock).toHaveBeenCalledTimes(3);
+});
+
+it('仅匹配规格在等待弹窗和再次检测时都明确禁止提交', async () => {
+  const fetchMock = vi.fn()
+    .mockResolvedValueOnce(Response.json({ error: NO_APPEAL_DIALOG }, { status: 400 }))
+    .mockResolvedValueOnce(Response.json({ rows: [], message: '未提交申诉' }));
+  vi.stubGlobal('fetch', fetchMock);
+  await matchMerchantDialog('shop', new AbortController().signal, false);
+  expect(fetchMock.mock.calls.map(([, init]) => JSON.parse(init.body).submit)).toEqual([false, false]);
 });
 
 describe('video frame extraction API', () => {

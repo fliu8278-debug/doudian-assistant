@@ -3,6 +3,7 @@ import { chromium, type BrowserContext, type Page } from 'playwright';
 import type { BrowserProfile } from './browser';
 import { DOUDIAN_HOME_URL, loadShopCookies, saveShopCookies } from './browser';
 import { appDataPath } from '../paths';
+import { MERCHANT_RIGHTS_URL } from '../shared/merchantRights';
 
 type ContextBinding = BrowserProfile & {
   headless: boolean;
@@ -78,8 +79,15 @@ async function closeExtraBlankPages(context: BrowserContext) {
 
 export const TAOBAO_HOME = 'https://www.taobao.com/';
 
+export function openShopTabs(shopId: string, url: string) {
+  return activeContexts.get(shopId)?.pages().filter(page => isSamePage(page.url(), url)
+    && new URL(page.url()).origin === new URL(url).origin) ?? [];
+}
+
 export function findReusablePage(pages: Page[], url: string) {
   const match = pages.find(page => isSamePage(page.url(), url));
+  // Background shop refresh must not navigate an open appeal back to the homepage.
+  if (isSamePage(url, DOUDIAN_HOME_URL) && pages.some(page => isSamePage(page.url(), MERCHANT_RIGHTS_URL))) return match;
   // Keep the shop and Taobao home in separate tabs, even if only one remains.
   if (match || url === TAOBAO_HOME) return match;
   return pages.find(page => page.url() !== 'about:blank' && !isSamePage(page.url(), TAOBAO_HOME))

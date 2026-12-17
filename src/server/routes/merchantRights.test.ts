@@ -24,6 +24,19 @@ it('两个品牌均可启动和停止，拒绝其他品牌，查询任务按店�
   });
   let taskId = '';
   try {
+    const poll = () => fetch(url + '/auto-fill/', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId: 'test', submit: true }) });
+    expect((await poll()).status).toBe(204);
+    const legacy = await fetch(url + '/match', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId: 'test', brand: 'skechers' }) });
+    expect(legacy.status).toBe(400);
+    expect((await legacy.json()).error).toContain('匹配并提交');
+    const noDialog = await fetch(url + '/match', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId: 'test', submit: true }) });
+    expect((await noDialog.json()).error).toContain('批量申诉');
+    const fillOnly = await fetch(url + '/match', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId: 'test', submit: false }) });
+    expect((await fillOnly.json()).error).toContain('批量申诉');
     for (const startPage of [0, -1, 1.5, '40', null, Number.MAX_SAFE_INTEGER + 1]) {
       expect((await post({ shopId: 'test', brand: 'fila', startPage })).status).toBe(400);
     }
@@ -39,6 +52,11 @@ it('两个品牌均可启动和停止，拒绝其他品牌，查询任务按店�
     expect(started.status).toBe(202);
     const task = await started.json() as { id: string };
     taskId = task.id;
+    expect((await poll()).status).toBe(409);
+    const manual = await fetch(url + '/match', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ shopId: 'test', brand: 'skechers' }) });
+    expect(manual.status).toBe(409);
+    expect((await manual.json()).error).toContain('自动任务');
     await expect((await fetch(`${url}?shopId=test`)).json()).resolves.toMatchObject({ task: { id: task.id, brand: 'skechers', status: 'running' } });
     await expect((await fetch(`${url}?shopId=other`)).json()).resolves.toEqual({ task: null });
     await expect((await fetch(`${url}/${task.id}/stop`, { method: 'POST' })).json()).resolves.toMatchObject({ status: 'paused' });

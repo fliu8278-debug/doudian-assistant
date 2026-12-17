@@ -86,7 +86,7 @@ type NewcomerGiftPreviewRow = {
 };
 
 export function App() {
-  const [page, setPage] = useState<Page>('shops');
+  const [page, setPage] = useState<Page>(() => typeof window !== 'undefined' && window.location.hash === '#merchant-rights' ? 'merchantRights' : 'shops');
   const [expandedGroups, setExpandedGroups] = useState<SidebarGroupState>(() => readSidebarGroups());
   const [shops, setShops] = useState<Shop[]>([]);
   const [loading, setLoading] = useState(true);

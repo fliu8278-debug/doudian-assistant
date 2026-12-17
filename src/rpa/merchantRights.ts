@@ -3,12 +3,12 @@ import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { Locator, Page } from 'playwright';
+import type { ElementHandle, Locator, Page } from 'playwright';
 import type { ShopAuthStorage } from '../db/shops';
 import { findReusablePage, openDoudianShopPage, TAOBAO_HOME } from './doudianSession';
 import { formatAutomationError } from './errorMessage';
-import { extractStyleNumbers, matchMerchantSpec, MERCHANT_BRANDS, MERCHANT_RIGHTS_URL, MerchantRightsPause, validateMerchantRightsInput,
-  type MerchantRightsInput, type MerchantRightsOptions, type MerchantRightsResult } from '../shared/merchantRights';
+import { brandFromProductTitle, extractStyleNumbers, matchMerchantSpec, matchSelectedProductSpec, MERCHANT_BRANDS, MERCHANT_RIGHTS_URL, NO_APPEAL_DIALOG, MerchantRightsPause, validateMerchantRightsInput,
+  type ManualSpecResult, type MerchantRightsInput, type MerchantRightsOptions, type MerchantRightsResult } from '../shared/merchantRights';
 
 type Sku = { id: string; spec: string };
 type Product = { productId: string; title: string; style: string };
@@ -76,7 +76,19 @@ export async function closeMerchantObstructions(page: Page) {
   }
 }
 
-async function readSpecOptions(page: Page, combo: Locator) {
+async function focusedSpec(page: Page, combo: Locator) {
+  const id = await combo.getAttribute('aria-activedescendant', { timeout: 1500 });
+  if (!id) throw new Error('未读到规格下拉焦点，请检查当前页面');
+  const mirror = page.locator(`[id=${JSON.stringify(id)}]`);
+  const label = await mirror.count() ? await mirror.getAttribute('aria-label', { timeout: 1500 }) : '';
+  if (label) return { id, name: label };
+  const active = page.locator('.aurora-select-item-option-active:visible');
+  const name = await active.count() === 1 ? (await active.innerText({ timeout: 1500 })).split('\n')[0].trim() : '';
+  if (!name) throw new Error('未读到规格选项文字');
+  return { id, name };
+}
+
+async function readSpecOptions(page: Page, combo: Locator, signal?: AbortSignal) {
   if (await combo.evaluate(e => e.tagName === 'SELECT')) {
     return combo.locator('option').allTextContents();
   }
@@ -87,12 +99,10 @@ async function readSpecOptions(page: Page, combo: Locator) {
     // Virtualized dropdowns expose a small mirror list. Traverse keyboard focus,
     // verifying labels, rather than assuming all options are in the initial DOM.
     for (let i = 0; i < 500; i++) {
-      const id = await combo.getAttribute('aria-activedescendant');
-      if (!id) throw new Error('未读到规格下拉焦点，请检查当前页面');
-      const name = await page.locator(`[id=${JSON.stringify(id)}]`).getAttribute('aria-label');
-      if (!name) throw new Error('未读到规格选项文字');
-      if (seen.has(name)) return names;
-      seen.add(name); names.push(name);
+      checkStopped(signal);
+      const { id, name } = await focusedSpec(page, combo);
+      if (seen.has(id)) return names;
+      seen.add(id); names.push(name);
       await combo.press('ArrowDown');
     }
     throw new Error('规格数量超出本次可核对范围，已跳过');
@@ -108,20 +118,194 @@ async function selectComboOption(page: Page, combo: Locator, target: string, sig
   const seen = new Set<string>();
   for (let i = 0; i < 500; i++) {
     checkStopped(signal);
-    const id = await combo.getAttribute('aria-activedescendant');
-    const name = id ? await page.locator(`[id=${JSON.stringify(id)}]`).getAttribute('aria-label') : null;
+    const { id, name } = await focusedSpec(page, combo);
     if (name === target) {
       await combo.press('Enter');
-      const selected = await combo.evaluate(e => (e.parentElement as HTMLElement)?.innerText.trim());
+      const selected = await selectedLabel(combo);
       if (selected !== target) throw new Error('下拉选项选择后回读不一致，未提交本条');
       return;
     }
-    if (!name || seen.has(name)) break;
-    seen.add(name);
+    if (seen.has(id)) break;
+    seen.add(id);
     await combo.press('ArrowDown');
   }
   await combo.press('Escape');
   throw new Error('目标规格不在当前下拉中，未提交本条');
+}
+
+async function selectedLabel(combo: Locator) {
+  const label = await combo.evaluate(e => {
+    if (e instanceof HTMLSelectElement) return e.value ? e.selectedOptions[0]?.text.trim() : '';
+    const root = e.closest('.aurora-select, .ant-select') ?? e.parentElement;
+    const item = root?.querySelector('.aurora-select-content-value, [class*="selection-item"]');
+    if (item) return (item.getAttribute('title') || item.textContent || '').trim();
+    if (root?.querySelector('[class*="selection-placeholder"]')) return '';
+    if (root?.matches('.aurora-select, .ant-select')) return '';
+    const text = (e instanceof HTMLInputElement ? e.parentElement?.innerText : e.textContent)?.trim();
+    return text || '';
+  }, undefined, { timeout: 1500 });
+  return label && !/^(请选择|选择同款|选择本店同款)/.test(label) ? label : '';
+}
+
+async function manualSpecRows(page: Page, modal: Locator) {
+  const fields = modal.locator('[role="combobox"][aria-label$=" 同款商品"], select[aria-label$=" 同款商品"]');
+  const ids = await fields.evaluateAll(es => es.map(e => e.getAttribute('aria-label')?.match(/^SKU (\d+) 同款商品$/)?.[1]));
+  if (ids.length && ids.every(Boolean) && new Set(ids).size === ids.length) {
+    return Promise.all(ids.map(async id => {
+      const group = modal.getByRole('group', { name: `SKU ${id}`, exact: true });
+      return {
+        id: id!,
+        source: await group.count() === 1 ? group : page.getByRole('article', { name: `SKU ${id}`, exact: true, includeHidden: true }),
+        product: modal.getByRole('combobox', { name: `SKU ${id} 同款商品`, exact: true }),
+        spec: modal.getByRole('combobox', { name: `SKU ${id} 同款规格`, exact: true })
+      };
+    }));
+  }
+  const text = (await modal.innerText()).replace(/\s/g, '');
+  if (ids.length || !/SKU信息本店同款商品本店同款规格/.test(text)) return [];
+  const rows = [];
+  for (const row of await modal.locator('tr, [role="row"]').all()) {
+    const cells = row.locator(':scope > td, :scope > [role="cell"]');
+    if (await cells.count() !== 3) continue;
+    const product = cells.nth(1).getByRole('combobox');
+    const spec = cells.nth(2).getByRole('combobox');
+    if (await product.count() !== 1 || await spec.count() !== 1) return [];
+    rows.push({ id: String(rows.length + 1), source: cells.first(), product, spec });
+  }
+  return rows;
+}
+
+// Keep only the last filled dialog per tab. Editing a spec by hand must not trigger another pass.
+const lastAutoFill = new WeakMap<Page, { dialog: ElementHandle; selection: string }>();
+
+async function forgetAutoFill(page: Page) {
+  const previous = lastAutoFill.get(page);
+  lastAutoFill.delete(page);
+  await previous?.dialog.dispose().catch(() => undefined);
+}
+
+export async function matchCurrentAppeal(pages: Page[], options: { autoFill?: boolean; submit?: boolean; waitMs?: number; timeout?: number; signal?: AbortSignal } = {}): Promise<ManualSpecResult[]> {
+  const dialogs = [];
+  for (const page of pages) {
+    // The SKU detail drawer also contains a “批量申诉” button. Only the form owns both fields.
+    const forms = (scope: Locator) => scope.filter({ hasText: '批量申诉' })
+      .filter({ has: page.getByRole('combobox', { name: / 同款商品$/ }).or(page.getByText('本店同款商品', { exact: true })) })
+      .filter({ has: page.getByRole('combobox', { name: / 同款规格$/ }).or(page.getByText('本店同款规格', { exact: true })) });
+    const dialog = forms(page.getByRole('dialog')).filter({ hasNot: forms(page.getByRole('dialog')) });
+    const found = await dialog.count() ? dialog : forms(page.locator('.aurora-modal-content:visible, .ant-modal-content:visible'));
+    const modals = await found.all();
+    if (options.autoFill && !modals.length) await forgetAutoFill(page);
+    for (const modal of modals) dialogs.push({ page, modal });
+  }
+  if (!dialogs.length && options.autoFill) return [];
+  if (!dialogs.length) throw new Error(NO_APPEAL_DIALOG);
+  if (dialogs.length > 1) throw new Error('有多个「批量申诉」弹窗，请只保留要匹配的一个。');
+  const { page, modal } = dialogs[0];
+  const rows = await manualSpecRows(page, modal);
+  if (!rows.length && options.autoFill) return [];
+  if (!rows.length) throw new Error('无法确认弹窗中的规格行，请检查商品是否加载完成。');
+  if (!options.autoFill) await page.bringToFront();
+  const readTitles = () => Promise.all(rows.map(row => selectedLabel(row.product)));
+  const selectionKey = (titles: string[]) => JSON.stringify(rows.map(({ id }, i) => [id, titles[i]]));
+  if (options.autoFill) {
+    const current = await readTitles();
+    if (await modal.locator('[role="combobox"][aria-expanded="true"]').count()) return [];
+    if (!current.every(Boolean)) { await forgetAutoFill(page); return []; }
+    const previous = lastAutoFill.get(page);
+    if (previous?.selection === selectionKey(current) && await previous.dialog.isVisible().catch(() => false)) return [];
+  }
+  const original = await modal.elementHandle({ timeout: 1500 });
+  const deadline = Date.now() + (options.waitMs ?? 120_000);
+  let titles: string[] = [];
+  while (true) {
+    checkStopped(options.signal);
+    if (!await original.isVisible()) throw new Error('原批量申诉弹窗已关闭，已停止。');
+    const current = await readTitles();
+    if (current.every(Boolean) && !await modal.locator('[role="combobox"][aria-expanded="true"]').count()
+      && (await Promise.all(rows.map(async row => await row.spec.isVisible() && await row.spec.isEnabled({ timeout: 1500 })))).every(Boolean)) {
+      if (current.every((title, i) => title === titles[i])) break;
+      titles = current;
+    } else {
+      if (options.autoFill) { await original.dispose(); return []; }
+      titles = [];
+    }
+    if (Date.now() >= deadline) throw new Error('本店同款商品尚未全部选好或规格未加载，未填写、未提交。');
+    await delay(300);
+  }
+  const results: ManualSpecResult[] = [];
+  const expected = new Map<string, string>();
+  for (const [i, { id, product, spec, source }] of rows.entries()) {
+    checkStopped(options.signal);
+    if (!await original.isVisible()) throw new Error('批量申诉弹窗已关闭，已停止匹配。');
+    const title = titles[i];
+    const brand = brandFromProductTitle(title);
+    const entry: ManualSpecResult = { id, brand, sku: `SKU ${id}`, status: 'failed', message: '无法读取当前行，请手动核对' };
+    results.push(entry);
+    try {
+      entry.sku = await source.evaluate(e => {
+        const first = (e as HTMLElement).innerText.trim().split('\n')[0].replace(/\s*(无同款|未申诉)$/, '').trim();
+        const prefix = first.replace(/(?:…|\.{3})$/, '');
+        const full = Array.from(e.querySelectorAll('[title]')).map(el => el.getAttribute('title')!)
+          .find(title => prefix && title.startsWith(prefix) && title.includes('/'));
+        return full || first;
+      }, undefined, { timeout: 1500 });
+      if (/…|\.{3}/.test(entry.sku)) { entry.message = '规格文字不完整，请手动核对'; continue; }
+      if (!brand) { entry.message = '商品标题无法唯一识别斯凯奇或斐乐，请手动核对'; continue; }
+      if (await selectedLabel(product) !== title) { entry.message = '本店同款商品已变化'; continue; }
+      const existing = await selectedLabel(spec);
+      const choices = existing ? [existing] : await readSpecOptions(page, spec, options.signal);
+      const target = matchSelectedProductSpec(entry.sku, choices, title, brand);
+      if (!target) {
+        entry.status = existing ? 'failed' : 'unmatched';
+        entry.message = existing ? '已选规格与颜色或尺码不符，保留原选择，本批未提交' : '未找到唯一匹配的颜色和尺码，已留空跳过';
+        continue;
+      }
+      expected.set(id, target);
+      if (existing) { entry.status = 'kept'; entry.message = existing; continue; }
+      if (!await original.isVisible() || await selectedLabel(product) !== title || await selectedLabel(spec)) {
+        entry.message = '本行选择已变化，未覆盖'; continue;
+      }
+      checkStopped(options.signal);
+      await selectComboOption(page, spec, target, options.signal);
+      if (await selectedLabel(spec) !== target) { entry.message = '规格回读不一致，请核对'; continue; }
+      entry.status = 'matched'; entry.message = target;
+    } catch {
+      entry.message = '规格读取或选择失败，请手动核对';
+    }
+  }
+  if (options.autoFill) {
+    checkStopped(options.signal);
+    await forgetAutoFill(page);
+    lastAutoFill.set(page, { dialog: original, selection: selectionKey(titles) });
+    return results;
+  }
+  if (options.submit === false || results.some(r => r.status === 'failed')) return results;
+  const selected = results.filter(r => r.status === 'matched' || r.status === 'kept').map(r => ({ id: r.id, spec: r.sku }));
+  if (!selected.length) return results;
+  // A table without platform SKU IDs cannot be verified after submission.
+  if (await modal.getByRole('combobox', { name: /^SKU \d+ 同款规格$/ }).count() !== rows.length) return results;
+  const button = modal.getByRole('button', { name: /^(提交|确认)申诉$/ });
+  const verify = async () => {
+    if (!await original.isVisible() || await button.count() !== 1 || !await button.isEnabled()
+      || await modal.getByRole('combobox', { name: /^SKU \d+ 同款商品$/ }).count() !== rows.length
+      || await modal.locator('[role="combobox"][aria-expanded="true"]').count()
+      || await modal.getByRole('combobox', { name: /^SKU \d+ 同款规格$/ }).count() !== rows.length)
+      throw new Error('弹窗或提交按钮已变化，未提交。');
+    for (const [i, row] of rows.entries()) {
+      const article = page.getByRole('article', { name: `SKU ${row.id}`, exact: true, includeHidden: true });
+      if (await article.count() !== 1 || !/未申诉/.test(await article.innerText())
+        || await selectedLabel(row.product) !== titles[i] || await selectedLabel(row.spec) !== (expected.get(row.id) ?? ''))
+        throw new Error('商品、规格或申诉状态已变化，未提交，请核对当前弹窗。');
+    }
+  };
+  const confirmed = await confirmSelectedSkus(page, selected, button, options, verify);
+  for (const entry of results) {
+    if (entry.status === 'unmatched') continue;
+    const outcome = confirmed.get(entry.id)!;
+    entry.status = outcome.status === 'success' ? 'submitted' : 'failed';
+    entry.message += ' · ' + outcome.message;
+  }
+  return results;
 }
 
 /** Submit once and confirm each selected SKU. A dismissed form is not acceptance. */
@@ -129,7 +313,6 @@ export async function submitMerchantSkuBatch(page: Page, skus: Sku[], product: P
   checkStopped(options.signal);
   const results: MerchantRightsResult[] = [];
   const selected: Sku[] = [];
-  const timeout = options.timeout ?? 30_000;
   for (const sku of skus) {
     checkStopped(options.signal);
     const source = page.getByRole('article', { name: `SKU ${sku.id}`, exact: true });
@@ -138,7 +321,7 @@ export async function submitMerchantSkuBatch(page: Page, skus: Sku[], product: P
     }
     options.onStep?.(`匹配 ${product.style} · ${sku.spec}`);
     const combo = page.getByRole('combobox', { name: `SKU ${sku.id} 同款规格`, exact: true });
-    const choices = await readSpecOptions(page, combo);
+    const choices = await readSpecOptions(page, combo, options.signal);
     const match = matchMerchantSpec(sku.spec, choices, options.referenceColors, options.productGender, options.brand);
     if (!match) {
       results.push(result(product, sku, 'skipped', '本店无相同颜色和准确尺码的规格，已跳过'));
@@ -151,7 +334,18 @@ export async function submitMerchantSkuBatch(page: Page, skus: Sku[], product: P
     await page.getByRole('button', { name: '取 消', exact: true }).last().click();
     return results;
   }
+  const confirmed = await confirmSelectedSkus(page, selected, page.getByRole('button', { name: '提交申诉', exact: true }), options);
+  for (const sku of selected) {
+    const outcome = confirmed.get(sku.id)!;
+    results.push(result(product, sku, outcome.status, outcome.message));
+  }
+  return skus.map(sku => results.find(item => item.id === `${product.productId}:${sku.id}`)!);
+}
+
+async function confirmSelectedSkus(page: Page, selected: Sku[], button: Locator, options: BatchOptions, verify?: () => Promise<void>) {
   checkStopped(options.signal);
+  const timeout = options.timeout ?? 30_000;
+  const results = new Map<string, { status: 'success' | 'failed'; message: string }>();
   const beforeAlerts = new Set(await page.getByRole('alert').allTextContents());
   const pager = page.getByTestId('sku-pagination');
   const submittedPage = await pager.count() ? Number(await pager.locator('li.aurora-pagination-item-active').getAttribute('title')) : 1;
@@ -160,16 +354,18 @@ export async function submitMerchantSkuBatch(page: Page, skus: Sku[], product: P
   if (remaining !== undefined && selected.length > remaining) {
     throw new MerchantRightsPause(`今日申诉额度仅剩 ${remaining} 个，本批未提交，已暂停。请重新开始以更新额度。`);
   }
-  options.onStep?.(`提交 ${product.style} 共 ${selected.length} 项，等待逐项确认`);
+  await verify?.();
+  checkStopped(options.signal);
+  options.onStep?.(`提交共 ${selected.length} 项，等待逐项确认`);
   // No automatic second click: a timeout can occur after the server accepted it.
-  await page.getByRole('button', { name: '提交申诉', exact: true }).click({ timeout }).catch(() => undefined);
+  await button.click({ timeout }).catch(() => undefined);
   const pending = new Map(selected.map(sku => [sku.id, sku]));
   const deadline = Date.now() + timeout;
   while (pending.size && Date.now() < deadline && !page.isClosed()) {
     const alerts = await page.getByRole('alert').allTextContents();
     const rejection = alerts.find(text => !beforeAlerts.has(text) && /失败|不足|上限|过期|请选择|频繁|错误|额度已满|额度已用完/.test(text));
     if (rejection) {
-      for (const sku of pending.values()) results.push(result(product, sku, 'failed', `提交申诉失败：${rejection.trim()}`));
+      for (const sku of pending.values()) results.set(sku.id, { status: 'failed', message: `提交申诉失败：${rejection.trim()}` });
       pending.clear(); break;
     }
     for (const sku of pending.values()) {
@@ -177,10 +373,10 @@ export async function submitMerchantSkuBatch(page: Page, skus: Sku[], product: P
       if (await article.count() !== 1) continue;
       const text = await article.innerText();
       if (/申诉中|申诉成功/.test(text)) {
-        results.push(result(product, sku, 'success', /申诉成功/.test(text) ? '平台显示申诉成功' : '已提交，平台显示申诉中'));
+        results.set(sku.id, { status: 'success', message: /申诉成功/.test(text) ? '平台显示申诉成功' : '已提交，平台显示申诉中' });
         pending.delete(sku.id);
       } else if (/申诉失败|申诉驳回/.test(text)) {
-        results.push(result(product, sku, 'failed', `平台未受理：${text.replace(/\s+/g, ' ')}`));
+        results.set(sku.id, { status: 'failed', message: `平台未受理：${text.replace(/\s+/g, ' ')}` });
         pending.delete(sku.id);
       }
     }
@@ -193,8 +389,8 @@ export async function submitMerchantSkuBatch(page: Page, skus: Sku[], product: P
       await page.waitForTimeout(150);
     }
   }
-  for (const sku of pending.values()) results.push(result(product, sku, 'failed', '已发送提交，但未确认平台受理；请核对抖店，本程序不会自动重复提交'));
-  return skus.map(sku => results.find(item => item.id === `${product.productId}:${sku.id}`)!);
+  for (const sku of pending.values()) results.set(sku.id, { status: 'failed', message: '未确认平台受理；请核对抖店，本程序不会自动重复提交' });
+  return results;
 }
 
 async function waitSkuList(page: Page) {

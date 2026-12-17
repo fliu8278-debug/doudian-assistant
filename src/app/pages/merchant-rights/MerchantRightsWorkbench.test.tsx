@@ -20,4 +20,10 @@ it('商家权益提供两个品牌并说明斐乐款号规则', () => {
   expect(markup).toContain('复用淘宝搜图页');
   expect(markup).toContain('保留淘宝首页');
   expect(markup).toContain('登录后自动继续当前商品');
+  expect(markup.match(/type="radio"/g)).toHaveLength(3);
+  expect(markup.indexOf('value="manual"')).toBeGreaterThan(markup.indexOf('value="fila"'));
+  expect(markup).toContain('手动选商品');
+  expect(markup).toContain('自动匹配颜色和尺码');
+  expect(markup).not.toContain('匹配当前弹窗并提交');
+  expect(markup).not.toContain('仅匹配规格');
 });
